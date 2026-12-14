@@ -926,7 +926,7 @@ function preparePlan(q){
   if(!q.primaDellAvvio)drawDashboard(q);
 }
 function budgetRing(m){
-  const parts=[['Disponibili','#b1e77e',Math.max(0,m.left)],['Già spesi','#ffa16a',m.spent],['Fisse da pagare','#ffe076',m.fixed]];
+  const parts=[['Disponibili','#79fb86',Math.max(0,m.left)],['Già spesi','#ffa16a',m.spent],['Fisse da pagare','#ffe076',m.fixed]];
   if(m.planned)parts.push(['In prova','#fff7e2',m.planned]);
   const total=parts.reduce((n,r)=>n+Math.max(0,r[2]),0);
   let offset=0;
@@ -1010,14 +1010,14 @@ function outlookChart(m,sim){
   const pt=(d,v)=>x(d)+','+y(v);
   const path=series.map((v,i)=>pt(i,v)).join(' ');
   const endpoint=m.margin===null?m.left:m.margin;
-  const color=endpoint<0?'#b23626':'#396922';
+  const color=endpoint<0?'#b23626':'#008434';
   const plot='<svg class="trend-plot" viewBox="0 0 300 138" aria-hidden="true">'+
-    '<polygon points="6,'+y(0)+' '+path+' '+pt(m.day,0)+'" fill="#e9f2d8"/>'+
+    '<polygon points="6,'+y(0)+' '+path+' '+pt(m.day,0)+'" fill="#d9f9e1"/>'+
     '<path d="M6 '+y(0)+'H294" stroke="#b23626" stroke-width="1.5"/>'+
     '<path d="M'+x(m.day)+' 6V116" stroke="#968767" stroke-dasharray="3 3"/>'+
-    '<polyline points="'+path+'" stroke="#396922" fill="none" stroke-width="3" stroke-linejoin="round"/>'+
+    '<polyline points="'+path+'" stroke="#008434" fill="none" stroke-width="3" stroke-linejoin="round"/>'+
     (m.margin===null?'':'<line x1="'+x(m.day)+'" y1="'+y(m.left)+'" x2="294" y2="'+y(endpoint)+'" stroke="'+color+'" stroke-width="3" stroke-dasharray="5 4"/><circle cx="294" cy="'+y(endpoint)+'" r="4" fill="'+color+'"/>')+
-    '<circle cx="'+x(m.day)+'" cy="'+y(m.left)+'" r="4.5" stroke="white" fill="#396922"/>'+
+    '<circle cx="'+x(m.day)+'" cy="'+y(m.left)+'" r="4.5" stroke="white" fill="#008434"/>'+
     '<g fill="#665d50" font-size="12">'+(m.day>6?'<text x="5" y="133">Inizio</text>':'')+
     '<text text-anchor="middle" x="'+Math.max(24,Math.min(274,x(m.day)))+'" y="133">Oggi</text>'+
     (m.n-m.day>7?'<text text-anchor="end" x="295" y="133">Fine mese</text>':'')+'</g></svg>';
@@ -1282,7 +1282,7 @@ function renderDiagnosi() {
   const metodi = d.perMetodo.map(x => rigaSoldi(x.metodo.charAt(0).toUpperCase() + x.metodo.slice(1), fmtEUR(x.importo) + ' €'));
   const maxCost=Math.max(1,...d.categorie.map(v=>v.speso));
   const breakdown=d.categorie.filter(v=>v.speso>0).map(v=>{
-    const col=getCategory(v.id)?.color||'#315d2e';
+    const col=getCategory(v.id)?.color||'#087632';
     return '<div class="cost">'+rigaSoldi(v.name,euro(v.speso))+
       '<div class="track"><i style="background:'+col+';width:'+pctBar(v.speso,maxCost)+'%"></i></div></div>';
   }).join('');
