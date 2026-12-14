@@ -941,8 +941,12 @@ function budgetRing(m){
   return '<div class="distribution">'+ring+'<div><div class="legend"><b>Budget del mese</b><b>'+eur(m.budget)+'</b></div>'+
     parts.map(([label,color,value])=>'<div class="legend"><span><i style="background:'+color+'"></i>'+label+'</span>'+eur(value)+'</div>').join('')+'</div></div>';
 }
-function forecast(m){
-  return m.margin===null?'Stima non disponibile':m.margin<0?'Sforamento di '+eur(-m.margin):m.margin===0?'In pareggio':'Avanzo di '+eur(m.margin);
+function forecast(m,exact=false){
+  if(m.margin===null)return 'Stima non disponibile';
+  if(!m.margin)return '0 €';
+  const amount=Math.abs(m.margin);
+  const label=exact||amount<100?eur(amount):shortEuro(Math.round(amount/100)*100);
+  return (m.margin>0?'+':'−')+label;
 }
 function drawDashboard(q){
   const fields=[...document.querySelectorAll('#scenario input')];
@@ -971,7 +975,7 @@ function drawDashboard(q){
     (days&&!deficit?'<div><span>'+(sim?'Media da domani':'Media da oggi')+'</span><strong>'+eur(daily)+'<small> / giorno</small></strong></div>':'')+'</div>'+
     '<p class="daily-help">'+(days?(days===1?'1 giorno':days+' giorni')+(sim?' da domani':' da oggi')+' · ':'')+'Fisse già sottratte</p>'+
     (sim&&days?'<p>Se oggi non spendiamo altro</p>':'')+budgetRing(m)+
-    '<button type="button" class="forecast-link'+(m.margin<0?' warn':'')+'" aria-controls="outlook"><span>Stima a fine mese</span><b>'+forecast(m)+' ›</b></button>';
+    '<button type="button" class="forecast-link'+(m.margin<0?' warn':m.margin>0?' positive':'')+'" aria-controls="outlook"><span>Stima a fine mese</span><b>'+forecast(m)+' ›</b></button>';
   $('wallet').querySelector('.forecast-link').onclick=()=>{
     $('outlook').focus({preventScroll:true});
     $('outlook').scrollIntoView({block:'start'});
@@ -1022,7 +1026,7 @@ function outlookChart(m,sim){
     '<text text-anchor="middle" x="'+Math.max(24,Math.min(274,x(m.day)))+'" y="133">Oggi</text>'+
     (m.n-m.day>7?'<text text-anchor="end" x="295" y="133">Fine mese</text>':'')+'</g></svg>';
   return '<div class="dash-row"><h2>Andamento del budget</h2>'+(sim?'<span>Con la simulazione</span>':'')+'</div>'+
-    '<div class="estimate '+(m.margin<0?'st-over':'')+'">'+forecast(m)+' a fine mese</div>'+
+    '<div class="estimate '+(m.margin<0?'st-over':'')+'">'+forecast(m,true)+' a fine mese</div>'+
     '<div class="dash-row"><span>Residuo oggi</span><b>'+eur(m.left)+'</b></div>'+plot+
     '<div class="plot-key'+(endpoint<0?' negative':'')+'"><span>Residuo</span>'+(m.margin===null||m.days===1?'':'<span>Previsione</span>')+'<span>Limite 0 €</span></div>'+
     '<p class="brief">'+(m.margin===null?'Per la stima servono 7 giorni conclusi e almeno una spesa variabile.':m.days===1?'Oggi si chiude il mese.':'Se oggi non spendiamo altro e da domani manteniamo la media di '+eur(Math.round(m.velocity))+' al giorno.')+'</p>'+

@@ -1653,3 +1653,6 @@ body{--danger:#b21c28;--arancio-testo:#a73b06}
 #overview .plot-key.negative span:nth-child(2):before{border-color:#b23626}
 #overview .forecast-link:not(.warn){background:#fff1bc;color:#3b351a}
 #overview .forecast-link.warn{background:#ffdcd0;color:#912318}
+
+#overview .forecast-link:is(.positive,.warn) b{font-size:18px}
+#overview .forecast-link.positive b{color:#07602b}
