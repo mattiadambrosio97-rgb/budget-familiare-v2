@@ -1469,6 +1469,7 @@ body{--danger:#b21c28;--arancio-testo:#a73b06}
 .balance{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:15px 0 7px}
 .balance span,.balance strong{display:block}
 .balance span{font-size:14px;color:#daf4e9}
+.balance>div:first-child span{font-weight:650;color:white;letter-spacing:-.25px}
 .balance strong{font-size:clamp(28px,8vw,40px);font-weight:680;line-height:1.28;letter-spacing:-1px}
 .balance>div+div{align-self:end}
 .balance>div+div strong{font-size:clamp(21px,5.7vw,28px);line-height:1.55}

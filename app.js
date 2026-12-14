@@ -938,24 +938,24 @@ function drawDashboard(q){
   const over=m.cats.filter(c=>c.left<0);
   const free=m.cats[2];
   const freeToday=Math.min(free.left,Math.round(q.speseLibere.restaOggi*100)-free.plan);
-  const individual=freeToday<0?'Oggi · quota superata di '+eur(-freeToday):freeToday===0?'Oggi · quota libera esaurita':'Oggi · '+eur(freeToday)+' di quota libera';
+  const individual=freeToday<0?'Oggi · quota superata di '+eur(-freeToday):freeToday===0?'Oggi · quota libera esaurita':'Oggi · '+eur(freeToday)+' per spese libere';
 
   const daily=days>0?Math.round(m.left/days):null;
-  const title=sim?'Dopo gli acquisti':'Fino al '+m.n+' '+MESI_LUNGHI[+q.mese.slice(-2)-1];
-  const status=deficit?'Mancano '+eur(-m.left):!m.left?'Budget esaurito':
-    over.length?'Oltre il limite · '+over.map(c=>c.name).join(', '):m.cats.some(c=>!c.left)?'Una categoria esaurita':sim?'Acquisti entro i limiti':'Entro il budget';
+  const until='Fino al '+m.n+' '+nomeMese(q.mese);
+  const title=deficit?'Budget superato di':sim?'Potremmo ancora spendere':'Possiamo ancora spendere';
+  const status=deficit?'Fuori budget':!m.left?'Budget esaurito':
+    over.length?'Oltre il limite · '+over.map(c=>c.name).join(', '):m.cats.some(c=>!c.left)?'Una categoria esaurita':'Entro il budget';
   $('wallet').classList.toggle('danger',deficit);
-  $('wallet').innerHTML='<div class="dash-row"><b>Portafoglio · '+cap(nomeMese(q.mese))+'</b><span class="dash-tag">'+status+'</span></div>'+
-    '<div class="balance"><div><span>'+title+'</span><strong>'+eur(m.left)+'</strong></div>'+
-    '<div><span>'+(days?(sim?'Media da domani':'Media da oggi'):'Ultimo giorno')+'</span><strong>'+
-    (days&&daily>=0?eur(daily)+'<small> / giorno</small>':'—')+'</strong></div></div>'+
-    '<p>'+(sim?'Simulazione · '+eur(m.initial)+' − '+eur(m.planned):'Spesa e casa, benzina e spese libere')+'</p>'+
-    '<p class="daily-help">'+(days?(days===1?'1 giorno':days+' giorni')+' · ':'')+'Fisse già escluse'+(sim?' · Se oggi non spendi altro':'')+'</p>';
+  $('wallet').innerHTML='<div class="dash-row"><b>'+(sim?'Simulazione · ':'')+until+'</b><span class="dash-tag">'+status+'</span></div>'+
+    '<div class="balance"><div><span>'+title+'</span><strong>'+eur(Math.abs(m.left))+'</strong></div>'+
+    (days&&!deficit?'<div><span>'+(sim?'Media da domani':'Media da oggi')+'</span><strong>'+eur(daily)+'<small> / giorno</small></strong></div>':'')+'</div>'+
+    '<p>'+(sim?'Spesa simulata · '+eur(m.planned):'Spesa e casa, benzina e spese libere')+'</p>'+
+    '<p class="daily-help">'+(days?(days===1?'1 giorno':days+' giorni')+' · ':'')+'Spese fisse già sottratte'+(sim&&days?' · Se oggi non spendiamo altro':'')+'</p>';
   $('plan-button').textContent=sim?'Modifica simulazione':'Simula una spesa';
   $('plan-clear').hidden=!sim;
   $('plan-total').textContent=sim?'Totale ipotizzato · '+eur(m.planned):'Nessuna spesa simulata';
   const names=['Spesa e casa','Benzina','Spese libere'];
-  $('caps').innerHTML='<div class="dash-row"><h2>Quanto resta</h2><span>'+(sim?'Dopo la prova':'Fino a fine mese')+'</span></div>'+
+  $('caps').innerHTML='<div class="dash-row"><h2>Budget residuo</h2><span>'+(sim?'Dopo la simulazione':'Per categoria')+'</span></div>'+
     m.cats.map((c,i)=>{
       const used=pctBar(c.used,c.limit),hyp=Math.min(100-used,pctBar(c.plan,c.limit));
       const tag=c.left<0?'Oltre di ':!c.left?'Esaurito · ':'';
@@ -964,13 +964,13 @@ function drawDashboard(q){
         (c.plan?'<small>'+shortEuro(c.used)+' spesi + '+shortEuro(c.plan)+' in prova</small>':'')+(i===2?'<small class="free-hint">'+individual+'</small>':'')+'</div>';
     }).join('')+
     '<div class="meter-key">Barra · speso'+(sim?' &nbsp; Tratteggio · prova':'')+' &nbsp; Tacca · tempo trascorso</div>'+
-    (m.cats.reduce((s,c)=>s+c.left,0)>m.left?'<p class="notice">Il portafoglio è il limite complessivo, anche se la somma delle categorie è maggiore.</p>':'');
+    (m.cats.reduce((s,c)=>s+c.left,0)>m.left?'<p class="notice">La somma delle categorie supera il budget totale. Vale il limite in alto.</p>':'');
   const a=m.assets,cf=q.cassaforte;
   const fund=cf&&cf.risparmio>0?Math.floor(pctBar(cf.saldo,cf.risparmio)):null;
   $('glance').innerHTML='<button data-jump="wealth"><span>Patrimonio stimato</span><strong>'+(a?eur(a.value):'—')+'</strong><small>Oggi · senza crediti ›</small></button>'+
     '<button data-jump="cassa"><span>Cassaforte</span><strong>'+(fund!==null?'Fondo al '+fund+'%':cf?euro(cf.saldo):'—')+'</strong><small>'+(fund!==null&&fund<100?'Mancano '+euro(round2(cf.risparmio-cf.saldo)):fund===100?'Fondo coperto':'Vedi dettagli')+' ›</small></button>';
   $('trial-free').textContent=free.plan?'Prova · '+eur(free.plan)+' di spese libere. La quota effettiva è indicata nel calcolo.':'';
-  document.querySelector('.math summary').textContent='Quota di oggi';
+  document.querySelector('.math summary').textContent='Spese libere oggi';
   const opens=[...document.querySelectorAll('#overview details[open][data-k]')].map(el=>el.dataset.k);
   $('outlook').innerHTML=outlookChart(m,sim);
   $('wealth').innerHTML=wealthCard(m,sim);
