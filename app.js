@@ -925,6 +925,25 @@ function preparePlan(q){
   $('overview').hidden=q.primaDellAvvio;
   if(!q.primaDellAvvio)drawDashboard(q);
 }
+function budgetRing(m){
+  const parts=[['Disponibili','#b1e77e',Math.max(0,m.left)],['Già spesi','#ffa16a',m.spent],['Fisse da pagare','#ffe076',m.fixed]];
+  if(m.planned)parts.push(['In prova','#fff7e2',m.planned]);
+  const total=parts.reduce((n,r)=>n+Math.max(0,r[2]),0);
+  let offset=0;
+  const arcs=parts.map(([,color,value])=>{
+    const len=pctBar(value,total),start=offset;
+    offset+=len;
+    return len?'<circle cx="55" cy="55" r="46" pathLength="100" stroke="'+color+'" stroke-dasharray="'+len+' 100" stroke-dashoffset="'+(-start)+'"/>':'';
+  }).join('');
+  const percent=m.budget>0&&m.left>=0?(m.left>0&&m.left*100<m.budget?'&lt;1':Math.floor(m.left*100/m.budget))+'%':null;
+  const ring=percent&&m.spent>=0&&m.fixed>=0&&total===m.budget?
+    '<div class="donut" aria-hidden="true"><svg viewBox="0 0 110 110" fill="none" stroke-width="14">'+arcs+'</svg><b>'+percent+'</b><small>restante</small></div>':'';
+  return '<div class="distribution">'+ring+'<div><div class="legend"><b>Budget del mese</b><b>'+eur(m.budget)+'</b></div>'+
+    parts.map(([label,color,value])=>'<div class="legend"><span><i style="background:'+color+'"></i>'+label+'</span>'+eur(value)+'</div>').join('')+'</div></div>';
+}
+function forecast(m){
+  return m.margin===null?'Stima non disponibile':m.margin<0?'Sforamento di '+eur(-m.margin):m.margin===0?'In pareggio':'Avanzo di '+eur(m.margin);
+}
 function drawDashboard(q){
   const fields=[...document.querySelectorAll('#scenario input')];
   const invalid=fields.some(f=>!f.validity.valid);
@@ -945,25 +964,31 @@ function drawDashboard(q){
   const title=deficit?'Budget superato di':sim?'Potremmo ancora spendere':'Possiamo ancora spendere';
   const status=deficit?'Fuori budget':!m.left?'Budget esaurito':
     over.length?'Oltre il limite · '+over.map(c=>c.name).join(', '):m.cats.some(c=>!c.left)?'Una categoria esaurita':'Entro il budget';
-  $('wallet').classList.toggle('danger',deficit);
+  $('wallet').classList.toggle('danger',deficit||over.length>0);
+  $('wallet').classList.toggle('empty',!m.left||m.cats.some(c=>!c.left));
   $('wallet').innerHTML='<div class="dash-row"><b>'+(sim?'Simulazione · ':'')+until+'</b><span class="dash-tag">'+status+'</span></div>'+
     '<div class="balance"><div><span>'+title+'</span><strong>'+eur(Math.abs(m.left))+'</strong></div>'+
     (days&&!deficit?'<div><span>'+(sim?'Media da domani':'Media da oggi')+'</span><strong>'+eur(daily)+'<small> / giorno</small></strong></div>':'')+'</div>'+
-    '<p>'+(sim?'Spesa simulata · '+eur(m.planned):'Spesa e casa, benzina e spese libere')+'</p>'+
-    '<p class="daily-help">'+(days?(days===1?'1 giorno':days+' giorni')+' · ':'')+'Spese fisse già sottratte'+(sim&&days?' · Se oggi non spendiamo altro':'')+'</p>';
+    '<p class="daily-help">'+(days?(days===1?'1 giorno':days+' giorni')+(sim?' da domani':' da oggi')+' · ':'')+'Fisse già sottratte</p>'+
+    (sim&&days?'<p>Se oggi non spendiamo altro</p>':'')+budgetRing(m)+
+    '<button type="button" class="forecast-link'+(m.margin<0?' warn':'')+'" aria-controls="outlook"><span>Stima a fine mese</span><b>'+forecast(m)+' ›</b></button>';
+  $('wallet').querySelector('.forecast-link').onclick=()=>{
+    $('outlook').focus({preventScroll:true});
+    $('outlook').scrollIntoView({block:'start'});
+  };
   $('plan-button').textContent=sim?'Modifica simulazione':'Simula una spesa';
   $('plan-clear').hidden=!sim;
   $('plan-total').textContent=sim?'Totale ipotizzato · '+eur(m.planned):'Nessuna spesa simulata';
   const names=['Spesa e casa','Benzina','Spese libere'];
-  $('caps').innerHTML='<div class="dash-row"><h2>Budget residuo</h2><span>'+(sim?'Dopo la simulazione':'Per categoria')+'</span></div>'+
+  $('caps').innerHTML='<div class="dash-row"><h2>Quanto resta per categoria</h2>'+(sim?'<span>Con la simulazione</span>':'')+'</div>'+
     m.cats.map((c,i)=>{
-      const used=pctBar(c.used,c.limit),hyp=Math.min(100-used,pctBar(c.plan,c.limit));
-      const tag=c.left<0?'Oltre di ':!c.left?'Esaurito · ':'';
-      return '<div class="meter m'+i+'"><div class="dash-row"><b>'+names[i]+'</b><span class="'+(c.left<0?'st-over':'')+'"><strong>'+tag+eur(Math.abs(c.left))+'</strong> / '+shortEuro(c.limit)+'</span></div>'+
-        '<div class="track" aria-hidden="true"><i style="width:'+used+'%"></i><i class="trial" style="width:'+hyp+'%"></i><em style="left:'+pctBar(m.day,m.n)+'%"></em></div>'+
+      const ratio=pctBar(c.left,c.limit);
+      const tone=c.left<0?'excess':!c.left?'empty':ratio<=20?'low':ratio<=40?'watch':'';
+      const tag=c.left<0?'Oltre di ':!c.left?'Esaurito · ':tone==='low'?'Quasi finito · ':'';
+      return '<div class="meter '+tone+'"><div class="dash-row"><b>'+names[i]+'</b><span class="'+(c.left<0?'st-over':'')+'"><strong>'+tag+eur(Math.abs(c.left))+'</strong> su '+shortEuro(c.limit)+'</span></div>'+
+        '<div class="track" aria-hidden="true"><i style="width:'+ratio+'%"></i></div>'+
         (c.plan?'<small>'+shortEuro(c.used)+' spesi + '+shortEuro(c.plan)+' in prova</small>':'')+(i===2?'<small class="free-hint">'+individual+'</small>':'')+'</div>';
     }).join('')+
-    '<div class="meter-key">Barra · speso'+(sim?' &nbsp; Tratteggio · prova':'')+' &nbsp; Tacca · tempo trascorso</div>'+
     (m.cats.reduce((s,c)=>s+c.left,0)>m.left?'<p class="notice">La somma delle categorie supera il budget totale. Vale il limite in alto.</p>':'');
   const a=m.assets,cf=q.cassaforte;
   const fund=cf&&cf.risparmio>0?Math.floor(pctBar(cf.saldo,cf.risparmio)):null;
@@ -977,24 +1002,33 @@ function drawDashboard(q){
   document.querySelectorAll('#overview details[data-k]').forEach(el=>el.open=opens.includes(el.dataset.k));
 }
 function outlookChart(m,sim){
-  const barHeight=Math.max(1,...m.daily,m.today+m.planned);
-  const caption=m.margin===null?'Dati ancora insufficienti':m.margin<0?'Sforamento stimato':m.margin===0?'In pareggio':'Margine stimato';
-  const chart=m.daily.map((v,i)=>{
-    const today=i===m.day-1,extra=today?m.planned:0;
-    return '<div class="day-col '+(today?'today-col':'')+'">'+
-      (extra?'<i class="trial" style="height:'+pctBar(extra,barHeight)+'%"></i>':'')+
-      '<i style="height:'+pctBar(v,barHeight)+'%"></i>'+
-      ([1,8,15,22,m.n].includes(i+1)?'<span>'+(i+1)+'</span>':'')+'</div>';
-  }).join('');
-  return '<div class="dash-row"><h2>Come finirà il mese?</h2>'+(sim?'<span>Con la prova</span>':'')+'</div>'+
-    '<div class="estimate '+(m.margin<0?'st-over':'')+'">'+caption+' '+(m.margin===null?'':eur(Math.abs(m.margin)))+'</div>'+
-    '<p class="brief">'+(m.margin===null?'Servono almeno 7 giorni conclusi e una spesa variabile.':m.days===1?'Oggi si chiude il mese.':'Se da domani spendi '+eur(Math.round(m.velocity))+' al giorno, come nei '+m.closed+' giorni conclusi, e oggi non aggiungi altro.')+'</p>'+
-    '<div class="dash-row chart-label"><b>Spese variabili per giorno</b><span>Picco '+shortEuro(barHeight===1&&!m.daily.some(Boolean)&&!m.planned?0:barHeight)+'</span></div>'+
-    '<div class="histogram" aria-hidden="true">'+chart+'</div>'+
-    '<p class="meter-key">Oggi · '+eur(m.today)+(sim?' + '+eur(m.planned)+' in prova':'')+'</p>'+
+  const start=m.left+m.before+m.today+m.planned;
+  let amount=start;
+  const series=[start,...m.daily.slice(0,m.day).map((v,i)=>amount-=v+(i===m.day-1?m.planned:0))];
+  const high=Math.max(0,...series,m.margin??0), low=Math.min(0,...series,m.margin??0);
+  const x=d=>6+288*d/m.n, y=v=>10+100*(high-v)/Math.max(1,high-low);
+  const pt=(d,v)=>x(d)+','+y(v);
+  const path=series.map((v,i)=>pt(i,v)).join(' ');
+  const endpoint=m.margin===null?m.left:m.margin;
+  const color=endpoint<0?'#b23626':'#396922';
+  const plot='<svg class="trend-plot" viewBox="0 0 300 138" aria-hidden="true">'+
+    '<polygon points="6,'+y(0)+' '+path+' '+pt(m.day,0)+'" fill="#e9f2d8"/>'+
+    '<path d="M6 '+y(0)+'H294" stroke="#b23626" stroke-width="1.5"/>'+
+    '<path d="M'+x(m.day)+' 6V116" stroke="#968767" stroke-dasharray="3 3"/>'+
+    '<polyline points="'+path+'" stroke="#396922" fill="none" stroke-width="3" stroke-linejoin="round"/>'+
+    (m.margin===null?'':'<line x1="'+x(m.day)+'" y1="'+y(m.left)+'" x2="294" y2="'+y(endpoint)+'" stroke="'+color+'" stroke-width="3" stroke-dasharray="5 4"/><circle cx="294" cy="'+y(endpoint)+'" r="4" fill="'+color+'"/>')+
+    '<circle cx="'+x(m.day)+'" cy="'+y(m.left)+'" r="4.5" stroke="white" fill="#396922"/>'+
+    '<g fill="#665d50" font-size="12">'+(m.day>6?'<text x="5" y="133">Inizio</text>':'')+
+    '<text text-anchor="middle" x="'+Math.max(24,Math.min(274,x(m.day)))+'" y="133">Oggi</text>'+
+    (m.n-m.day>7?'<text text-anchor="end" x="295" y="133">Fine mese</text>':'')+'</g></svg>';
+  return '<div class="dash-row"><h2>Andamento del budget</h2>'+(sim?'<span>Con la simulazione</span>':'')+'</div>'+
+    '<div class="estimate '+(m.margin<0?'st-over':'')+'">'+forecast(m)+' a fine mese</div>'+
+    '<div class="dash-row"><span>Residuo oggi</span><b>'+eur(m.left)+'</b></div>'+plot+
+    '<div class="plot-key'+(endpoint<0?' negative':'')+'"><span>Residuo</span>'+(m.margin===null||m.days===1?'':'<span>Previsione</span>')+'<span>Limite 0 €</span></div>'+
+    '<p class="brief">'+(m.margin===null?'Per la stima servono 7 giorni conclusi e almeno una spesa variabile.':m.days===1?'Oggi si chiude il mese.':'Se oggi non spendiamo altro e da domani manteniamo la media di '+eur(Math.round(m.velocity))+' al giorno.')+'</p>'+
     dettaglio('trend','Vedi i giorni e il calcolo',
-      '<p class="brief">La stima usa la media dei giorni conclusi, inclusi quelli senza spese. Una spesa grande può alterarla. Le fisse sono già coperte dal calcolo del portafoglio.</p>'+
-      righe([rigaSoldi('Residuo'+(sim?' dopo la prova':''),eur(m.left)),...(m.projected===null?[]:[rigaSoldi('Altre spese variabili stimate',eur(m.projected))]),
+      '<p class="brief">La linea parte dal budget al netto di spese fisse e altri importi già impegnati. '+(sim?'La prova è inclusa nel punto di oggi. ':'')+'La stima usa la media dei giorni conclusi, inclusi quelli senza spese. Una spesa grande può alterarla. Le fisse sono già coperte dal calcolo del portafoglio.</p>'+
+      righe([rigaSoldi('Disponibile iniziale',eur(start)),rigaSoldi('Residuo'+(sim?' dopo la prova':''),eur(m.left)),...(m.projected===null?[]:[rigaSoldi('Altre spese variabili stimate',eur(m.projected))]),
         ...m.daily.map((v,i)=>i<m.day||v?rigaSoldi('Giorno '+(i+1)+(i===m.day-1?' · oggi':''),eur(v)):'')]));
 }
 function wealthCard(m,sim){
@@ -1032,8 +1066,13 @@ function bindPlan(){
     const jump=e.target.closest('button')?.dataset.jump;
     if(!jump)return;
     const dest=jump==='wealth'?$('wealth'):document.querySelector('[data-k=cassa]');
+    if(jump==='wealth'){
+      $('asset-detail').open=true;
+      $('asset-detail').querySelector('summary').focus({preventScroll:true});
+    }
+    if(!dest)return;
     if(dest.tagName==='DETAILS')dest.open=true;
-    dest.scrollIntoView({block:'start'});
+    (jump==='wealth'?$('asset-detail'):dest).scrollIntoView({block:'start'});
   };
 }
 
@@ -1095,7 +1134,7 @@ function renderHome() {
   if(schedaAttiva==='month-screen')$('header-title').textContent='Oggi · '+giornoCorto(q.oggi);
 
   preparePlan(q);
-  if(!$('overview').contains(heroCard)&&!q.primaDellAvvio)$('glance').after(heroCard);
+  if(!$('overview').contains(heroCard)&&!q.primaDellAvvio)$('caps').after(heroCard);
   if(q.primaDellAvvio)$('overview').after(heroCard);
   const box = {};
   if (!q.primaDellAvvio) box.mese = htmlQuestoMese(q);
@@ -1104,14 +1143,14 @@ function renderHome() {
   box.soldi = htmlSoldiBreve();
   const tre = window.matchMedia('(min-width: 1180px)').matches;
   const due = window.matchMedia('(min-width: 768px)').matches;
-  const gruppi = tre ? [['mese'], ['cassa','soldi'], ['scad']]
-    : due ? [['mese', 'scad'], ['cassa', 'soldi']]
-    : [['mese', 'cassa', 'scad', 'soldi']];
+  const gruppi = tre ? [['scad'], ['cassa'], ['soldi']]
+    : due ? [['scad'], ['cassa', 'soldi']]
+    : [['scad', 'cassa', 'soldi']];
   const colonne = gruppi.map(g => g.map(k => box[k] || '').join('')).filter(Boolean)
     .map(c => '<div class="home-col">' + c + '</div>').join('');
   // Il ridisegno (sincronizzazione, nuova spesa) lascia aperti i dettagli che erano aperti.
   const aperti = new Set(Array.from(home.querySelectorAll('details[open]')).map(d => d.dataset.k));
-  home.innerHTML = '<div class="home-grid home-col-' + gruppi.length + '">' + colonne + '</div>';
+  home.innerHTML = (box.mese||'')+'<div class="home-grid home-col-' + gruppi.length + '">' + colonne + '</div>';
   const graph=home.querySelector('.pat-grafico');
   if(graph){
     for(const node of graph.querySelectorAll('.pat-punto')){
@@ -1131,54 +1170,15 @@ function dettaglio(k, testo, corpo) {
   return '<details class="dettaglio" data-k="' + k + '"><summary>' + escapeHtml(testo) + '</summary><div class="dettaglio-corpo">' + corpo + '</div></details>';
 }
 
-// Una barra del mese: quanto resta, e la tacca di dove saresti oggi spendendo con ritmo regolare.
-function barraMese(id, speso, budget, frazione) {
-  const c = getCategory(id) || { name: id, color: '#78716c' };
-  const pct = budget > 0 ? Math.min(speso / budget * 100, 100) : 0;
-  const resta=round2(budget-speso);
-  const stato=resta<0?'over':resta===0?'zero':speso>=budget*.8?'warn':'ok';
-  return { stato, nome: c.name, html: '<div class="cat-row' + (stato === 'over' ? ' cat-over' : stato === 'warn' ? ' cat-warn' : '') + '">' +
-    '<div class="cat-row-head">' +
-    '<span class="cat-dot" style="background:' + c.color + '"></span>' +
-    '<span class="cat-name">' + escapeHtml(c.name) + '</span>' +
-    '<span class="cat-stato ' + (stato==='zero'?'st-giallo">Budget esaurito':stato === 'over' ? 'st-over">Superato' : stato === 'warn' ? 'st-giallo">Quasi al limite' : 'st-ok">Entro il budget') + '</span>' +
-    '</div>' +
-    '<div class="cat-bar"><div class="cat-bar-fill ' + (stato === 'over' ? 'bar-over' : stato !== 'ok' ? 'bar-giallo' : 'bar-ok') + '" style="width:' + pct + '%"></div>' +
-    '<span class="cat-tacca" style="left:' + (frazione * 100).toFixed(1) + '%"></span></div>' +
-    '<div class="cat-resta">' + (resta >= 0 ? 'Restano <strong>' + tondoE(resta) + '</strong> di ' + tondoE(budget) : 'Oltre di <strong>' + tondoE(-resta) + '</strong> su ' + tondoE(budget)) + '</div>' +
-    '</div>' };
-}
-
 function htmlQuestoMese(q) {
-  const [y, m] = q.mese.split('-').map(Number);
-  const giorno = +q.oggi.slice(8, 10);
-  const giorniMese = new Date(y, m, 0).getDate();
-  const frazione = giorno / giorniMese;
-  const sl = q.speseLibere;
-  const barre = [barraMese('spese-libere', sl.budget - sl.resto, sl.budget, frazione)]
-    .concat(q.barre.map(b => barraMese(b.id, b.speso, b.budget, frazione)));
-  const p = q.portafoglio;
-  const sopra = barre.filter(b => b.stato === 'over').map(b => b.nome.toLowerCase());
-  const quasi = barre.filter(b => b.stato === 'warn').map(b => b.nome.toLowerCase());
-  const elenco = l => l.length > 1 ? l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1] : l[0];
-  const nome = cap(MESI_LUNGHI[m - 1]);
-  const zero=barre.filter(b=>b.stato==='zero').map(b=>b.nome.toLowerCase());
-  const giudizio=p.resto<0?'Portafoglio oltre il limite':sopra.length?cap(elenco(sopra))+' oltre il budget':
-    !p.resto?'Portafoglio esaurito':zero.length?'Budget esaurito per '+elenco(zero):
-    quasi.length?cap(elenco(quasi))+' quasi al limite':'Entro il budget';
-  const classe=p.resto<0||sopra.length?'st-over':zero.length||quasi.length||!p.resto?'st-giallo':'st-ok';
-  const testa='<p class="giudizio '+classe+'">'+giudizio+'</p><p class="brief">'+
-    (p.resto>=0?'Restano <strong>'+euro(p.resto)+'</strong> per spesa e casa, benzina e spese libere.':'Mancano <strong>'+euro(-p.resto)+'</strong> nel portafoglio.')+' Fisse già escluse.</p>';
-
+  const p=q.portafoglio, nome=nomeMese(q.mese);
   const conto = righe([
     rigaSoldi('Portafoglio del mese', fmtEUR(p.mensile) + ' €'),
     rigaSoldi('− Già speso', fmtEUR(p.speso) + ' €', 'neg'),
     rigaSoldi('− Fisse da pagare', fmtEUR(p.fisseDaUscire) + ' €', 'neg'),
     rigaSoldi('= Resta per spesa, benzina e spese libere', euro(p.resto), 'quadro-margin ' + (p.resto >= 0 ? 'quadro-good' : 'quadro-bad'))
   ]) + '<button type="button" class="btn-link" data-vai="diagnosi-screen">Vedi le spese di '+nome.toLowerCase()+'</button>';
-  return riquadro('Conti di '+nome.toLowerCase(),dettaglio('mese','Categorie e portafoglio',
-    '<p class="money-hint">La barra indica quanto hai speso. La tacca indica la parte del mese trascorsa, '+giorno+' giorni su '+giorniMese+'.</p>'+
-    barre.map(b=>b.html).join('')+conto));
+  return dettaglio('mese','Come si calcola il budget di '+nome,conto);
 }
 
 function htmlScadenzeVicine(tutte){
@@ -1282,7 +1282,7 @@ function renderDiagnosi() {
   const metodi = d.perMetodo.map(x => rigaSoldi(x.metodo.charAt(0).toUpperCase() + x.metodo.slice(1), fmtEUR(x.importo) + ' €'));
   const maxCost=Math.max(1,...d.categorie.map(v=>v.speso));
   const breakdown=d.categorie.filter(v=>v.speso>0).map(v=>{
-    const col=getCategory(v.id)?.color||'#12665b';
+    const col=getCategory(v.id)?.color||'#315d2e';
     return '<div class="cost">'+rigaSoldi(v.name,euro(v.speso))+
       '<div class="track"><i style="background:'+col+';width:'+pctBar(v.speso,maxCost)+'%"></i></div></div>';
   }).join('');

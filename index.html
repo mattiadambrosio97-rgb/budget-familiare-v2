@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport"/>
-<meta content="#09564e" name="theme-color"/>
+<meta content="#315d2e" name="theme-color"/>
 <meta content="yes" name="apple-mobile-web-app-capable"/>
 <meta content="default" name="apple-mobile-web-app-status-bar-style"/>
 <meta content="Budget 2" name="apple-mobile-web-app-title"/>
@@ -58,7 +58,7 @@
 <!-- DASHBOARD MESE (schermata principale) -->
 <section class="screen app-screen active" id="month-screen">
 <div id="overview" hidden>
-  <div class="dash-main">
+  <div class="summary-block"><div class="dash-main">
     <div id="wallet" aria-live="polite"></div>
     <div id="scenario">
       <div class="dash-row"><button type="button" id="plan-button" aria-expanded="false" aria-controls="plan-fields">Simula una spesa</button><button type="button" id="plan-clear" hidden>Azzera</button></div>
@@ -75,10 +75,13 @@
       </form>
     </div>
   </div>
-  <div class="dash-panel" id="caps"></div>
   <div id="glance"></div>
-  <div id="outlook" class="dash-panel"></div>
-  <div id="wealth" class="dash-panel"></div>
+  <details id="asset-detail"><summary>Proiezione del patrimonio</summary><div id="wealth" class="dash-panel"></div></details>
+  </div>
+  <div class="analysis-block">
+    <div class="dash-panel" id="caps"></div>
+    <div id="outlook" class="dash-panel" tabindex="-1"></div>
+  </div>
 </div>
 <div class="hero-card">
 <div class="hero-top">
