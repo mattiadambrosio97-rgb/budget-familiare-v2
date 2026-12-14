@@ -57,13 +57,36 @@
 </header>
 <!-- DASHBOARD MESE (schermata principale) -->
 <section class="screen app-screen active" id="month-screen">
+<div id="overview" hidden>
+  <div class="dash-main">
+    <div id="wallet" aria-live="polite"></div>
+    <div id="scenario">
+      <div class="dash-row"><button type="button" id="plan-button" aria-expanded="false" aria-controls="plan-fields">Simula una spesa</button><button type="button" id="plan-clear" hidden>Azzera</button></div>
+      <p id="plan-reset" role="status" hidden></p><form id="plan-fields" hidden>
+        <p>Inserisci solo acquisti ancora da fare. La prova non registra movimenti e si azzera se cambia la spesa del portafoglio o cambia il giorno.</p>
+        <div class="plan-inputs">
+          <label>Spesa e casa<input id="plan-food" type="number" step=".01" min="0" max="99999" inputmode="decimal" placeholder="0 €"></label>
+          <label>Benzina<input id="plan-gas" type="number" step=".01" min="0" max="99999" inputmode="decimal" placeholder="0 €"></label>
+          <label>Libere<input id="plan-free" type="number" step=".01" min="0" max="99999" inputmode="decimal" placeholder="0 €"></label>
+        </div>
+        <p>In Spesa e casa includi anche gli acquisti per gli animali domestici.</p>
+        <p role="alert" id="plan-warning"></p>
+        <div class="dash-row"><b id="plan-total"></b><button type="submit" class="btn-primary" id="plan-done">Vedi risultato</button></div>
+      </form>
+    </div>
+  </div>
+  <div class="dash-panel" id="caps"></div>
+  <div id="glance"></div>
+  <div id="outlook" class="dash-panel"></div>
+  <div id="wealth" class="dash-panel"></div>
+</div>
 <div class="hero-card">
 <div class="hero-top">
 <div class="hero-label" id="hero-label">Oggi puoi spendere</div>
 <span class="hero-stato hidden" id="hero-stato"></span>
 </div>
 <div class="hero-value" id="hero-residuo">—</div>
-<details class="math"><summary>Come si calcola</summary><div class="hero-sub" id="hero-sub">—</div>
+<span id="trial-free"></span><details class="math"><summary>Come si calcola</summary><div class="hero-sub" id="hero-sub">—</div>
 <div class="hero-pace hidden" id="hero-pace"></div>
 </details><div class="hero-agg"><button id="hero-agg"></button><button class="hero-coda hidden" id="coda-banner" type="button"></button></div>
 </div>

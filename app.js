@@ -837,6 +837,206 @@ function htmlCrediti(nudo) {
 function tondo(n) { return fmtEUR(n).replace(/,00$/, ''); }
 function cap(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
 
+// Importi in centesimi. Le ipotesi sono separate dai dati del budget.
+function quadroVisivo(data,q,plan=[0,0,0]){
+  const cents=x=>Math.round((Number(x)||0)*100);
+  const sum=(rows,value)=>rows.reduce((total,row)=>total+value(row),0);
+  const day=Number(q.oggi.slice(-2)), days=q.speseLibere.giorniRestanti, n=day+days-1;
+  const alive=xs=>(xs||[]).filter(x=>x&&!x._deleted);
+  const date=BudgetCalcoli.itemDay;
+  const expenses=alive(data.movements).filter(m=>!m.prevista);
+  const items=expenses.filter(m=>date(m.date).slice(0,7)===q.mese);
+  const wallet=q.portafoglio, free=q.speseLibere;
+  const cats=[...q.barre,{id:'spese-libere',name:'Spese libere',speso:free.spesoMese,budget:free.budget}]
+    .map((v,i)=>({id:v.id,name:v.name,limit:cents(v.budget),used:cents(v.speso),plan:plan[i],
+      left:cents(v.budget)-cents(v.speso)-plan[i]}));
+  const history=Array.from({length:n},()=>[0,0,0]);
+  for(const m of items){
+    const i=cats.findIndex(c=>c.id===m.category);
+    if(i>=0)history[Number(date(m.date).slice(-2))-1][i]+=cents(m.amount);
+  }
+  const daily=history.map(row=>sum(row,v=>v));
+  const before=sum(daily.slice(0,day-1),v=>v), today=daily[day-1];
+  const initial=cents(wallet.resto), planned=sum(plan,v=>v), left=initial-planned;
+  const fixed=cents(wallet.fisseDaUscire), spent=cents(wallet.speso), budget=cents(wallet.mensile);
+  const available=budget-fixed-spent+before+today;
+  const future=sum(daily.slice(day),v=>v);
+  const first=q.avvio?.slice(0,7)===q.mese?Number(q.avvio.slice(-2)):1;
+  const closed=day-first;
+  const hasTrend=days===1 || (closed>=7 && daily.slice(first-1,day-1).some(v=>v>0));
+  const velocity=closed>0?sum(daily.slice(first-1,day-1),v=>v)/closed:0;
+  // Le spese future già presenti consumano parte della proiezione variabile.
+  const projected=hasTrend?Math.max(0,Math.round(velocity*(days-1))-future):null;
+  const margin=hasTrend?left-projected:null;
+  const snap=alive(data.settings?.patrimonio?.storico).filter(s=>s.data&&s.data<=q.oggi)
+    .sort((a,b)=>a.data.localeCompare(b.data)).at(-1);
+  let assets=null;
+  if(snap){
+    const raw=sum(['fineco','contanti','busta','tinaba','azioni'],k=>cents(snap[k]));
+    // Lo script salva Fineco pre-bonifico e Tinaba post-bonifico. Correggi solo con riscontro su entrambi.
+    const moves=alive(data.cassaforte?.giroconti);
+    const same=moves.filter(g=>date(g.date)===snap.data && g.fineco!=null && g.contanti!=null);
+    const g=same.length===1?same[0]:null;
+    const cf=data.cassaforte;
+    const bank=cf?cents(cf.saldo)+sum(moves.filter(t=>date(t.date)<=snap.data &&
+      (date(t.date)>date(cf.data)||(date(t.date)===date(cf.data)&&t.ts>cf.ts))),t=>cents(t.amount)*(t.verso==='tinaba'?1:-1)):null;
+    const reconcile=g&&date(cf.data)<=snap.data&&bank===cents(snap.tinaba)&&
+      cents(g.fineco)===cents(snap.fineco)&&cents(g.contanti)===cents(snap.contanti);
+    const adjustment=reconcile?cents(g.amount)*(g.verso==='fineco'?1:-1):0;
+    const base=raw+adjustment;
+    const later=d=>date(d)>snap.data&&date(d)<=q.oggi;
+    const incoming=sum(alive(data.incomeItems).filter(v=>v.status==='arrivata'&&later(v.receivedDate)),
+      v=>cents(BudgetCalcoli.nettoEntrata(v,data.settings).lordo));
+    const outgoing=sum(expenses.filter(m=>later(m.date)),m=>cents(m.amount));
+    const value=base+incoming-outgoing;
+    const laterEntries=sum(items.filter(m=>date(m.date)>q.oggi),m=>cents(m.amount));
+    const due=sum(q.scadenze.filter(s=>s.date&&s.date.slice(0,7)<=q.mese),s=>
+      Math.max(0,cents(s.amount)-sum(expenses.filter(m=>s.id&&m.scadenzaId===s.id),m=>cents(m.amount))));
+    const remaining=fixed+due+laterEntries+planned;
+    assets={raw,adjustment,base,asOf:snap.data,incoming,outgoing,value,due,laterEntries,remaining,
+      end:hasTrend?value-remaining-projected:null};
+  }
+  return {cats,history,daily,days,n,day,before,today,initial,planned,left,fixed,spent,budget,
+    available,future,closed,projected,margin,assets,velocity,first};
+}
+
+const eur=c=>euro(c/100);
+const shortEuro=c=>tondoE(c/100);
+const pctBar=(n,d)=>d>0?Math.max(0,Math.min(100,n*100/d)):0;
+const planKey=()=>storageKey+':prova';
+let requestedPlan=location.hash.match(/^#prova=(\d{4}-\d{2}-\d{2}),(\d{1,5}),(\d{1,5})$/);
+if(requestedPlan)history.replaceState(history.state,'',location.pathname+location.search);
+function preparePlan(q){
+  const stamp=[q.oggi,q.portafoglio.speso,q.speseLibere.resto,...q.barre.map(b=>b.speso)].join('|');
+  let saved;
+  try{saved=JSON.parse(sessionStorage.getItem(planKey()))}catch{}
+  const fields=[...document.querySelectorAll('#scenario input')];
+  let amounts=[0,0,0];
+  if(requestedPlan?.[1]===q.oggi)amounts=[+requestedPlan[2],+requestedPlan[3],0];
+  else if(saved?.stamp===stamp)amounts=saved.amounts;
+  requestedPlan=null;
+  fields.forEach((f,i)=>{f.value=amounts[i]||''});
+  if(saved&&saved.stamp!==stamp&&saved.amounts.some(Boolean)){
+    $('plan-reset').hidden=false;
+    $('plan-reset').textContent='Dati aggiornati. Ho azzerato la prova per evitare doppi conteggi.';
+  }
+  $('scenario').dataset.stamp=stamp;
+  $('scenario').hidden=q.primaDellAvvio;
+  $('overview').hidden=q.primaDellAvvio;
+  if(!q.primaDellAvvio)drawDashboard(q);
+}
+function drawDashboard(q){
+  const fields=[...document.querySelectorAll('#scenario input')];
+  const invalid=fields.some(f=>!f.validity.valid);
+  const amounts=fields.map(f=>invalid?0:Number(f.value));
+  try{sessionStorage.setItem(planKey(),JSON.stringify({stamp:$('scenario').dataset.stamp,amounts}))}catch{}
+  $('plan-warning').textContent=invalid?'Inserisci importi positivi con al massimo due decimali. La simulazione è sospesa.':'';
+  const m=quadroVisivo(datiCalcolo(),q,amounts.map(x=>Math.round(x*100)));
+  if(m.planned)$('plan-reset').hidden=true;
+  const sim=m.planned>0,days=m.days-(sim?1:0);
+  const deficit=m.left<0;
+  const over=m.cats.filter(c=>c.left<0);
+  const free=m.cats[2];
+  const freeToday=Math.min(free.left,Math.round(q.speseLibere.restaOggi*100)-free.plan);
+  const individual=freeToday<0?'Oggi · quota superata di '+eur(-freeToday):freeToday===0?'Oggi · quota libera esaurita':'Oggi · '+eur(freeToday)+' di quota libera';
+
+  const daily=days>0?Math.round(m.left/days):null;
+  const title=sim?'Dopo gli acquisti':'Fino al '+m.n+' '+MESI_LUNGHI[+q.mese.slice(-2)-1];
+  const status=deficit?'Mancano '+eur(-m.left):!m.left?'Budget esaurito':
+    over.length?'Oltre il limite · '+over.map(c=>c.name).join(', '):m.cats.some(c=>!c.left)?'Una categoria esaurita':sim?'Acquisti entro i limiti':'Entro il budget';
+  $('wallet').classList.toggle('danger',deficit);
+  $('wallet').innerHTML='<div class="dash-row"><b>Portafoglio · '+cap(nomeMese(q.mese))+'</b><span class="dash-tag">'+status+'</span></div>'+
+    '<div class="balance"><div><span>'+title+'</span><strong>'+eur(m.left)+'</strong></div>'+
+    '<div><span>'+(days?(sim?'Media da domani':'Media da oggi'):'Ultimo giorno')+'</span><strong>'+
+    (days&&daily>=0?eur(daily)+'<small> / giorno</small>':'—')+'</strong></div></div>'+
+    '<p>'+(sim?'Simulazione · '+eur(m.initial)+' − '+eur(m.planned):'Spesa e casa, benzina e spese libere')+'</p>'+
+    '<p class="daily-help">'+(days?(days===1?'1 giorno':days+' giorni')+' · ':'')+'Fisse già escluse'+(sim?' · Se oggi non spendi altro':'')+'</p>';
+  $('plan-button').textContent=sim?'Modifica simulazione':'Simula una spesa';
+  $('plan-clear').hidden=!sim;
+  $('plan-total').textContent=sim?'Totale ipotizzato · '+eur(m.planned):'Nessuna spesa simulata';
+  const names=['Spesa e casa','Benzina','Spese libere'];
+  $('caps').innerHTML='<div class="dash-row"><h2>Quanto resta</h2><span>'+(sim?'Dopo la prova':'Fino a fine mese')+'</span></div>'+
+    m.cats.map((c,i)=>{
+      const used=pctBar(c.used,c.limit),hyp=Math.min(100-used,pctBar(c.plan,c.limit));
+      const tag=c.left<0?'Oltre di ':!c.left?'Esaurito · ':'';
+      return '<div class="meter m'+i+'"><div class="dash-row"><b>'+names[i]+'</b><span class="'+(c.left<0?'st-over':'')+'"><strong>'+tag+eur(Math.abs(c.left))+'</strong> / '+shortEuro(c.limit)+'</span></div>'+
+        '<div class="track" aria-hidden="true"><i style="width:'+used+'%"></i><i class="trial" style="width:'+hyp+'%"></i><em style="left:'+pctBar(m.day,m.n)+'%"></em></div>'+
+        (c.plan?'<small>'+shortEuro(c.used)+' spesi + '+shortEuro(c.plan)+' in prova</small>':'')+(i===2?'<small class="free-hint">'+individual+'</small>':'')+'</div>';
+    }).join('')+
+    '<div class="meter-key">Barra · speso'+(sim?' &nbsp; Tratteggio · prova':'')+' &nbsp; Tacca · tempo trascorso</div>'+
+    (m.cats.reduce((s,c)=>s+c.left,0)>m.left?'<p class="notice">Il portafoglio è il limite complessivo, anche se la somma delle categorie è maggiore.</p>':'');
+  const a=m.assets,cf=q.cassaforte;
+  const fund=cf&&cf.risparmio>0?Math.floor(pctBar(cf.saldo,cf.risparmio)):null;
+  $('glance').innerHTML='<button data-jump="wealth"><span>Patrimonio stimato</span><strong>'+(a?eur(a.value):'—')+'</strong><small>Oggi · senza crediti ›</small></button>'+
+    '<button data-jump="cassa"><span>Cassaforte</span><strong>'+(fund!==null?'Fondo al '+fund+'%':cf?euro(cf.saldo):'—')+'</strong><small>'+(fund!==null&&fund<100?'Mancano '+euro(round2(cf.risparmio-cf.saldo)):fund===100?'Fondo coperto':'Vedi dettagli')+' ›</small></button>';
+  $('trial-free').textContent=free.plan?'Prova · '+eur(free.plan)+' di spese libere. La quota effettiva è indicata nel calcolo.':'';
+  document.querySelector('.math summary').textContent='Quota di oggi';
+  const opens=[...document.querySelectorAll('#overview details[open][data-k]')].map(el=>el.dataset.k);
+  $('outlook').innerHTML=outlookChart(m,sim);
+  $('wealth').innerHTML=wealthCard(m,sim);
+  document.querySelectorAll('#overview details[data-k]').forEach(el=>el.open=opens.includes(el.dataset.k));
+}
+function outlookChart(m,sim){
+  const barHeight=Math.max(1,...m.daily,m.today+m.planned);
+  const caption=m.margin===null?'Dati ancora insufficienti':m.margin<0?'Sforamento stimato':m.margin===0?'In pareggio':'Margine stimato';
+  const chart=m.daily.map((v,i)=>{
+    const today=i===m.day-1,extra=today?m.planned:0;
+    return '<div class="day-col '+(today?'today-col':'')+'">'+
+      (extra?'<i class="trial" style="height:'+pctBar(extra,barHeight)+'%"></i>':'')+
+      '<i style="height:'+pctBar(v,barHeight)+'%"></i>'+
+      ([1,8,15,22,m.n].includes(i+1)?'<span>'+(i+1)+'</span>':'')+'</div>';
+  }).join('');
+  return '<div class="dash-row"><h2>Come finirà il mese?</h2>'+(sim?'<span>Con la prova</span>':'')+'</div>'+
+    '<div class="estimate '+(m.margin<0?'st-over':'')+'">'+caption+' '+(m.margin===null?'':eur(Math.abs(m.margin)))+'</div>'+
+    '<p class="brief">'+(m.margin===null?'Servono almeno 7 giorni conclusi e una spesa variabile.':m.days===1?'Oggi si chiude il mese.':'Se da domani spendi '+eur(Math.round(m.velocity))+' al giorno, come nei '+m.closed+' giorni conclusi, e oggi non aggiungi altro.')+'</p>'+
+    '<div class="dash-row chart-label"><b>Spese variabili per giorno</b><span>Picco '+shortEuro(barHeight===1&&!m.daily.some(Boolean)&&!m.planned?0:barHeight)+'</span></div>'+
+    '<div class="histogram" aria-hidden="true">'+chart+'</div>'+
+    '<p class="meter-key">Oggi · '+eur(m.today)+(sim?' + '+eur(m.planned)+' in prova':'')+'</p>'+
+    dettaglio('trend','Vedi i giorni e il calcolo',
+      '<p class="brief">La stima usa la media dei giorni conclusi, inclusi quelli senza spese. Una spesa grande può alterarla. Le fisse sono già coperte dal calcolo del portafoglio.</p>'+
+      righe([rigaSoldi('Residuo'+(sim?' dopo la prova':''),eur(m.left)),...(m.projected===null?[]:[rigaSoldi('Altre spese variabili stimate',eur(m.projected))]),
+        ...m.daily.map((v,i)=>i<m.day||v?rigaSoldi('Giorno '+(i+1)+(i===m.day-1?' · oggi':''),eur(v)):'')]));
+}
+function wealthCard(m,sim){
+  const a=m.assets;
+  if(!a)return '<h2>Patrimonio</h2><p class="brief">Per iniziare, comunica i saldi in chat.</p>';
+  const labels=[fmtGiorno(a.asOf)+(a.adjustment?' · riallineato':''),'Oggi',...(a.end===null?[]:['Fine mese'])],vals=[a.base,a.value,...(a.end===null?[]:[a.end])];
+  const max=Math.max(1,...vals.map(Math.abs));
+  const graph=vals.map((v,i)=>'<div class="asset-row"><div class="dash-row"><span>'+labels[i]+'</span><b>'+eur(v)+'</b></div><div class="track"><i class="'+(i===2?'trial':'')+'" style="width:'+pctBar(Math.abs(v),max)+'%;'+(v<0?'background:#a62227':'')+'"></i></div></div>').join('');
+  return '<h2>Patrimonio · stima</h2><p class="brief">Conti, contanti, busta e azioni. Crediti esclusi.</p>'+graph+
+    (a.end===null?'<p class="brief">Proiezione in attesa di più dati.</p>':'<p class="brief">Fine mese '+(sim?'con gli acquisti simulati e ':'con ')+'il ritmo stimato. Entrate attese escluse.</p>')+
+    dettaglio('estimate','Da dove arriva la stima',
+      '<p class="brief">Parto dai saldi del '+fmtGiorno(a.asOf)+', considerati di fine giornata. Uso i movimenti registrati dal giorno seguente. I bonifici interni non cambiano il totale. Il valore delle azioni resta quello dichiarato.</p>'+
+      righe([rigaSoldi('Saldi dichiarati',eur(a.raw)),...(a.adjustment?[rigaSoldi('Allineamento del bonifico già incluso solo in Tinaba',eur(a.adjustment))]:[]),rigaSoldi('Incassi successivi',eur(a.incoming)),rigaSoldi('Spese successive',eur(-a.outgoing)),rigaSoldi('Oggi',eur(a.value),'quadro-margin'),
+        rigaSoldi('Fisse da pagare',eur(-m.fixed)),rigaSoldi('Scadenze datate entro fine mese, inclusi arretrati',eur(-a.due)),rigaSoldi('Movimenti futuri del mese',eur(-a.laterEntries)),
+        ...(m.planned?[rigaSoldi('In prova',eur(-m.planned))]:[]),...(m.projected===null?[]:[rigaSoldi('Altre spese variabili',eur(-m.projected)),rigaSoldi('Fine mese',eur(a.end),'quadro-margin')])])+
+      '<p class="brief">Esclusi gli impegni senza data e le uscite future non previste. Le scadenze già finanziate vanno ancora pagate. Sottraggo solo la parte senza pagamenti collegati. Le stime dipendono dalla completezza dei movimenti.</p>');
+}
+function bindPlan(){
+  const form=$('plan-fields'),button=$('plan-button');
+  const toggle=open=>{form.hidden=!open;button.setAttribute('aria-expanded',String(open))};
+  button.onclick=()=>{$('plan-reset').hidden=true;toggle(form.hidden);if(!form.hidden)form.querySelector('input').focus()};
+  $('plan-done').onclick=()=>{toggle(false);$('wallet').scrollIntoView({block:'start'})};
+  $('plan-clear').onclick=()=>{form.reset();toggle(false);refresh()};
+  function refresh(){drawDashboard(BudgetCalcoli.quadro(datiCalcolo(),new Date()))}
+  form.oninput=refresh;
+  form.onsubmit=e=>{e.preventDefault();$('plan-done').click()};
+  window.addEventListener('hashchange',()=>{
+    const match=location.hash.match(/^#prova=(\d{4}-\d{2}-\d{2}),(\d{1,5}),(\d{1,5})$/);
+    if(!match)return;
+    requestedPlan=match;
+    history.replaceState(history.state,'',location.pathname+location.search);
+    if(storageKey&&snapshot().settings){mostraScheda('month-screen');renderHome()}
+  });
+  $('glance').onclick=e=>{
+    const jump=e.target.closest('button')?.dataset.jump;
+    if(!jump)return;
+    const dest=jump==='wealth'?$('wealth'):document.querySelector('[data-k=cassa]');
+    if(dest.tagName==='DETAILS')dest.open=true;
+    dest.scrollIntoView({block:'start'});
+  };
+}
+
 function renderHome() {
   const home = document.getElementById('home-content');
   if (!home || !storageKey || !snapshot().settings) return;
@@ -860,7 +1060,7 @@ function renderHome() {
     const mese=nomeMese(q.mese), oltre=sl.resto<0, giorno=sl.restaOggi<0;
     const stato=oltre?'rosso':sl.resto===0?'giallo':giorno?'arancio':sl.restaOggi<=sl.quotaOggi*.25?'giallo':'verde';
     heroLabel.textContent=oltre?'Spese libere · Oltre il budget di '+mese:
-      sl.resto===0?'Spese libere · Residuo di '+mese:giorno?'Spese libere · Oltre la quota di oggi':'Spese libere · Disponibili oggi';
+      sl.resto===0?'Spese libere · Residuo di '+mese:giorno?'Spese libere · Oltre la quota di oggi':'Solo spese libere · Oggi';
     heroEl.textContent=euro(Math.abs(sl.resto<=0?sl.resto:sl.restaOggi));
     const parole={verde:'In linea per oggi',giallo:sl.resto===0?'Budget mensile esaurito':sl.restaOggi===0?'Quota di oggi esaurita':'Quasi al limite di oggi',arancio:'La quota dei prossimi giorni si riduce',rosso:'Nessuna disponibilità per oggi'};
 
@@ -894,6 +1094,9 @@ function renderHome() {
   };
   if(schedaAttiva==='month-screen')$('header-title').textContent='Oggi · '+giornoCorto(q.oggi);
 
+  preparePlan(q);
+  if(!$('overview').contains(heroCard)&&!q.primaDellAvvio)$('glance').after(heroCard);
+  if(q.primaDellAvvio)$('overview').after(heroCard);
   const box = {};
   if (!q.primaDellAvvio) box.mese = htmlQuestoMese(q);
   box.scad = htmlScadenzeVicine(q.scadenze);
@@ -973,7 +1176,7 @@ function htmlQuestoMese(q) {
     rigaSoldi('− Fisse da pagare', fmtEUR(p.fisseDaUscire) + ' €', 'neg'),
     rigaSoldi('= Resta per spesa, benzina e spese libere', euro(p.resto), 'quadro-margin ' + (p.resto >= 0 ? 'quadro-good' : 'quadro-bad'))
   ]) + '<button type="button" class="btn-link" data-vai="diagnosi-screen">Vedi le spese di '+nome.toLowerCase()+'</button>';
-  return riquadro(nome,testa+dettaglio('mese','Categorie e portafoglio',
+  return riquadro('Conti di '+nome.toLowerCase(),dettaglio('mese','Categorie e portafoglio',
     '<p class="money-hint">La barra indica quanto hai speso. La tacca indica la parte del mese trascorsa, '+giorno+' giorni su '+giorniMese+'.</p>'+
     barre.map(b=>b.html).join('')+conto));
 }
@@ -1077,13 +1280,19 @@ function renderDiagnosi() {
     x.sforo > 0 ? 'riga-negativa' : ''
   ));
   const metodi = d.perMetodo.map(x => rigaSoldi(x.metodo.charAt(0).toUpperCase() + x.metodo.slice(1), fmtEUR(x.importo) + ' €'));
+  const maxCost=Math.max(1,...d.categorie.map(v=>v.speso));
+  const breakdown=d.categorie.filter(v=>v.speso>0).map(v=>{
+    const col=getCategory(v.id)?.color||'#12665b';
+    return '<div class="cost">'+rigaSoldi(v.name,euro(v.speso))+
+      '<div class="track"><i style="background:'+col+';width:'+pctBar(v.speso,maxCost)+'%"></i></div></div>';
+  }).join('');
   const avvio=lsRead('settings',{}).avvio;
   const before=avvio && d.mese<avvio.slice(0,7);
   const due=BudgetCalcoli.quadro(datiCalcolo(),new Date()).entrateAttese;
   const now=d.mese===monthKey(new Date());
   const expected=now?[...due.inRitardo,...due.inArrivo]:d.entrateAttese;
   c.innerHTML=(before?riquadro('Prima dell’avvio','Il budget parte da '+nomeMese(avvio,true)+'.'):
-    riquadro('Speso in tutto · '+euro(d.totale),righe(totali)+avviso)+sezione('Per categoria',categorie))+
+    riquadro('Speso in tutto · '+euro(d.totale),righe(totali)+avviso)+(breakdown?riquadro('Dove hai speso',breakdown+dettaglio('limiti','Confronta con i limiti',righe(categorie))):sezione('Per categoria',categorie)))+
     sezione('Entrate incassate',d.entrateArrivate.map(v=>rigaSoldi(fmtGiorno(v.day)+' · '+v.name,euro(v.lordo))))+
     '<div id="expected">'+riquadro((now?'Tutte le entrate attese':'Entrate attese del mese')+' · escluse dai saldi',expected.length?righe(expected.map(v=>{
       const date=v.expectedDate||v.day,late=date && date<todayISO();
@@ -1658,6 +1867,7 @@ function showUpdateBanner() {
 
 function boot() {
   populateCategoryDropdowns();
+  bindPlan();
   bindAdd();
   bindSplit();
   $('split-rows').oninput=()=>$('split-error').textContent='';
