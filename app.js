@@ -657,7 +657,13 @@ function fmtGiorno(key) {
   return d + ' ' + MESI_LUNGHI[m - 1] + (y !== new Date().getFullYear() ? ' ' + y : '');
 }
 function euro(n) { return (n < 0 ? '-' : '') + fmtEUR(Math.abs(n)) + ' €'; }
-function conSegno(n) { return (n >= 0 ? '+' : '-') + fmtEUR(Math.abs(n)) + ' €'; }
+function conSegno(n) {
+  const v=round2(n);
+  return v===0?'0 €':(v>0?'+':'−')+euro(Math.abs(v));
+}
+function saldoRiga(label,v){
+  return rigaSoldi(label,conSegno(v),'quadro-margin '+(v<0?'quadro-bad':v>0?'quadro-good':''));
+}
 
 function rigaSoldi(etichetta, valore, classe) {
   return '<div class="quadro-row' + (classe ? ' ' + classe : '') + '"><span>' + escapeHtml(etichetta) + '</span><strong>' + escapeHtml(valore) + '</strong></div>';
@@ -681,12 +687,10 @@ function htmlCassaforte(c) {
   if (c.speseDaSistemare) r.push(rigaSoldi('− Spese della cassaforte anticipate da Fineco', fmtEUR(c.speseDaSistemare) + ' €', 'neg'));
   r.push(rigaSoldi('Cassaforte calcolata',euro(c.saldo),'quadro-margin'));
   r.push(rigaSoldi('− Fondo emergenze (non si tocca)', fmtEUR(c.risparmio) + ' €', 'neg'));
-  r.push(rigaSoldi('= Fuori dal fondo', euro(round2(c.saldo - c.risparmio)), 'quadro-margin'));
+  r.push(saldoRiga('Saldo dopo il fondo',round2(c.saldo - c.risparmio)));
   r.push(rigaSoldi('− Riserva per l’imposta', fmtEUR(Math.max(c.riservaImposta - c.riservaFinanziata, 0)) + ' €', 'neg'));
   r.push(rigaSoldi('− Scadenze dei prossimi 12 mesi', fmtEUR(c.scadenzeDestinate) + ' €', 'neg'));
-  r.push(c.libero >= 0
-    ? rigaSoldi('= Libero', euro(c.libero), 'quadro-margin quadro-good')
-    : rigaSoldi('= Da coprire nel piano', fmtEUR(-c.libero) + ' €', 'quadro-margin quadro-arancio'));
+  r.push(saldoRiga('Saldo dopo gli impegni',c.libero));
   let nota = '';
   const r0 = (lsRead('settings', {}).risparmio || {});
   if (r0.mensile) nota += ' Il fondo emergenze cresce di ' + tondo(r0.mensile) + ' € al mese.';
@@ -768,7 +772,7 @@ function calcolaPatrimonio() {
 
 function htmlConfrontoPatrimonio(d) {
   if (d === null) return '';
-  return '<p class="pat-confronto ' + (d >= 0 ? 'st-ok' : 'st-over') + '">' + (d >= 0 ? 'In crescita: ' : 'In calo: ') + conSegno(d) + ' rispetto al mese prima</p>';
+  return '<p class="pat-confronto ' + (d >= 0 ? 'st-ok' : 'st-over') + '">' + conSegno(d) + ' rispetto al mese prima</p>';
 }
 
 // nudo: senza riquadro e senza la liquidità in testa, per il dettaglio della Home.
@@ -961,7 +965,7 @@ function drawDashboard(q){
   const over=m.cats.filter(c=>c.left<0);
   const free=m.cats[2];
   const freeToday=Math.min(free.left,Math.round(q.speseLibere.restaOggi*100)-free.plan);
-  const individual=freeToday<0?'Oggi · quota superata di '+eur(-freeToday):freeToday===0?'Oggi · quota libera esaurita':'Oggi · '+eur(freeToday)+' per spese libere';
+  const individual=freeToday<0?'Oltre la quota di oggi · '+conSegno(freeToday/100):freeToday===0?'Quota di oggi esaurita':'Di cui '+eur(freeToday)+' per oggi';
 
   const daily=days>0?Math.round(m.left/days):null;
   const until='Fino al '+m.n+' '+nomeMese(q.mese);
@@ -988,10 +992,10 @@ function drawDashboard(q){
     m.cats.map((c,i)=>{
       const ratio=pctBar(c.left,c.limit);
       const tone=c.left<0?'excess':!c.left?'empty':ratio<=20?'low':ratio<=40?'watch':'';
-      const tag=c.left<0?'Oltre di ':!c.left?'Esaurito · ':tone==='low'?'Quasi finito · ':'';
-      return '<div class="meter '+tone+'"><div class="dash-row"><b>'+names[i]+'</b><span class="'+(c.left<0?'st-over':'')+'"><strong>'+tag+eur(Math.abs(c.left))+'</strong> su '+shortEuro(c.limit)+'</span></div>'+
+      const tag=c.left<0?'':!c.left?'Esaurito · ':tone==='low'?'Quasi finito · ':'';
+      return '<div class="meter '+tone+'"><div class="dash-row"><b>'+names[i]+'</b><span class="'+(c.left<0?'st-over':'')+'"><strong>'+tag+(c.left<0?conSegno(c.left/100):eur(c.left))+'</strong> su '+shortEuro(c.limit)+'</span></div>'+
         '<div class="track" aria-hidden="true"><i style="width:'+ratio+'%"></i></div>'+
-        (c.plan?'<small>'+shortEuro(c.used)+' spesi + '+shortEuro(c.plan)+' in prova</small>':'')+(i===2?'<small class="free-hint">'+individual+'</small>':'')+'</div>';
+        (c.plan?'<small>'+shortEuro(c.used)+' spesi + '+shortEuro(c.plan)+' in prova</small>':'')+(i===2?'<small class="free-hint'+(freeToday<0?' exceeded':'')+'">'+individual+'</small>':'')+'</div>';
     }).join('')+
     (m.cats.reduce((s,c)=>s+c.left,0)>m.left?'<p class="notice">La somma delle categorie supera il budget totale. Vale il limite in alto.</p>':'');
   const a=m.assets,cf=q.cassaforte;
@@ -1120,8 +1124,8 @@ function renderHome() {
       : 'Hai superato le spese libere del mese di ' + fmtEUR(-sl.resto) + ' €.';
     const pace = [];
     if (sl.spesoOggi > 0) pace.push('<span>Oggi hai speso ' + fmtEUR(sl.spesoOggi) + ' € su ' + fmtEUR(sl.quotaOggi) + ' €</span>');
-    if (sl.chiusuraIeri) pace.push('<span>Ieri</span><span class="pace-value">' + euro(Math.abs(sl.chiusuraIeri.saldo)) + '</span><span>' + (sl.chiusuraIeri.saldo >= 0 ? 'risparmiati, divisi sui giorni che restano' : 'in più, tolti dai giorni che restano') + '</span>');
-    if(sl.restaOggi<0)pace.unshift('<span>Oltre la quota di oggi di '+euro(-sl.restaOggi)+'</span>');
+    if (sl.chiusuraIeri) pace.push('<span>Rispetto alla quota di ieri</span><span class="pace-value">' + conSegno(sl.chiusuraIeri.saldo) + '</span>');
+    if(sl.restaOggi<0&&sl.resto<=0)pace.unshift('<span>Quota di oggi · '+conSegno(sl.restaOggi)+'</span>');
     heroPace.innerHTML = pace.join('<span class="pace-meta">·</span>');
     heroPace.classList.toggle('hidden', pace.length === 0);
   }
@@ -1207,8 +1211,8 @@ function htmlCassaforteBreve(c) {
   const pct=c.risparmio>0?Math.max(0,Math.min(100,Math.floor(c.saldo/c.risparmio*100))):100;
   const summary='<p class="giudizio '+(fuori<0?'st-giallo':'st-ok')+'">'+(fuori<0?'Fondo emergenze al '+pct+'%':'Fondo emergenze coperto')+'</p>'+
     '<p class="brief">'+(fuori<0?'Mancano <strong>'+euro(-fuori)+'</strong> al fondo. ':'')+
-    (mancaImpegni>0?'Imposta e scadenze ancora da coprire in parte.':'Imposta e scadenze coperte.')+'</p>';
-  const plan=righe([rigaSoldi(c.libero<0?'Da coprire nel piano dei prossimi 12 mesi':'Liberi dopo gli impegni',euro(Math.abs(c.libero)),'quadro-margin')])+
+    (mancaImpegni>0?'Da coprire per imposta e scadenze <strong>'+euro(mancaImpegni)+'</strong>.':'Imposta e scadenze coperte.')+'</p>';
+  const plan=righe([saldoRiga('Saldo dopo gli impegni',c.libero)])+
     '<p class="brief">Il piano comprende fondo, imposta e scadenze con date diverse. Le entrate attese sono escluse fino all’incasso.</p>'+
     '<a class="btn-link" href="#due">Controlla le scadenze</a><button type="button" class="btn-link" data-vai="diagnosi-screen" data-income>Vedi le entrate attese</button>';
 
@@ -1222,7 +1226,7 @@ function htmlCassaforteBreve(c) {
 function htmlSoldiBreve(){
   const p=calcolaPatrimonio(),cr=htmlCrediti(true);
   return (p?riquadro('Patrimonio al '+fmtGiorno(p.f.data),righe([rigaSoldi('Senza crediti',euro(p.tot))])+
-    (p.diff===null?'':rigaSoldi('Rispetto a '+p.mesi.at(-2).etichetta,conSegno(p.diff)))+
+    (p.diff===null?'':saldoRiga('Rispetto a '+p.mesi.at(-2).etichetta,p.diff))+
     dettaglio('soldi','Saldi e andamento',rigaSoldi('Liquidità a quella data',euro(p.liquidita))+htmlPatrimonio(true))):'')+
     (cr?riquadro('Crediti',dettaglio('crediti','Chi ti deve soldi',cr)):'');
 }
@@ -1278,17 +1282,17 @@ function renderDiagnosi() {
     rigaSoldi('Dalla cassaforte',euro(d.cassaforte))
   ];
 
-  const categorie = d.categorie.map(x => rigaSoldi(
-    x.name + (x.sforo > 0 ? ' (oltre di ' + fmtEUR(x.sforo) + ' €)' : ''),
-    fmtEUR(x.speso) + ' €' + (x.budget > 0 ? ' / ' + fmtEUR(x.budget) + ' €' : ''),
-    x.sforo > 0 ? 'riga-negativa' : ''
-  ));
+  const categorie=d.categorie.filter(x=>x.budget>0).map(x=>
+    saldoRiga(x.name,round2(x.budget-x.speso))+
+    '<p class="limit-note">'+euro(x.speso)+' spesi su '+euro(x.budget)+'</p>');
   const metodi = d.perMetodo.map(x => rigaSoldi(x.metodo.charAt(0).toUpperCase() + x.metodo.slice(1), fmtEUR(x.importo) + ' €'));
-  const maxCost=Math.max(1,...d.categorie.map(v=>v.speso));
+
   const breakdown=d.categorie.filter(v=>v.speso>0).map(v=>{
     const col=getCategory(v.id)?.color||'#087632';
-    return '<div class="cost">'+rigaSoldi(v.name,euro(v.speso))+
-      '<div class="track"><i style="background:'+col+';width:'+pctBar(v.speso,maxCost)+'%"></i></div></div>';
+    const share=pctBar(v.speso,d.totale);
+    const percent=share>0&&share<1?'<1':share<100&&share>99?'>99':Math.round(share);
+    return '<div class="cost">'+rigaSoldi(v.name+(d.totale>0?' · '+percent+'%':''),euro(v.speso))+
+      '<div class="track"><i style="background:'+col+';width:'+share+'%"></i></div></div>';
   }).join('');
   const avvio=lsRead('settings',{}).avvio;
   const before=avvio && d.mese<avvio.slice(0,7);
@@ -1296,7 +1300,7 @@ function renderDiagnosi() {
   const now=d.mese===monthKey(new Date());
   const expected=now?[...due.inRitardo,...due.inArrivo]:d.entrateAttese;
   c.innerHTML=(before?riquadro('Prima dell’avvio','Il budget parte da '+nomeMese(avvio,true)+'.'):
-    riquadro('Speso in tutto · '+euro(d.totale),righe(totali)+avviso)+(breakdown?riquadro('Dove hai speso',breakdown+dettaglio('limiti','Confronta con i limiti',righe(categorie))):sezione('Per categoria',categorie)))+
+    riquadro('Speso in tutto · '+euro(d.totale),righe(totali)+avviso)+(breakdown?riquadro('Quota del totale speso',breakdown+(categorie.length?dettaglio('limiti','Quanto resta per categoria',righe(categorie)):'')):sezione('Quanto resta per categoria',categorie)))+
     sezione('Entrate incassate',d.entrateArrivate.map(v=>rigaSoldi(fmtGiorno(v.day)+' · '+v.name,euro(v.lordo))))+
     '<div id="expected">'+riquadro((now?'Tutte le entrate attese':'Entrate attese del mese')+' · escluse dai saldi',expected.length?righe(expected.map(v=>{
       const date=v.expectedDate||v.day,late=date && date<todayISO();
@@ -1330,6 +1334,11 @@ function renderMovements() {
   const c = document.getElementById('movements-list');
   const category=getCategory(catFilter)?.name;
   $('filters-label').textContent=category||'Filtri';
+  const recorded=list.filter(m=>!m.prevista);
+  const sum=recorded.reduce((n,m)=>n+Math.round(Number(m.amount||0)*100),0);
+  $('visible-total').innerHTML=list.length?'<span>Spese visibili · '+recorded.length+'</span><b>'+eur(sum)+'</b>'+
+    (recorded.length<list.length?'<small>Previsioni escluse dal totale</small>':''):'';
+  $('visible-total').hidden=!list.length;
   if(!list.length){
     c.innerHTML='<p class="empty-msg">Nessun movimento'+(category?' per '+escapeHtml(category):'')+' a '+monthLabel(currentMonth)+'.</p>'+(category||cachedMovements.length?'<button class="btn-link" id="reset">Mostra tutte</button>':'');
     if($('reset'))$('reset').onclick=resetFilters;
@@ -1344,7 +1353,7 @@ function renderMovements() {
       '<div class="movement-body">' +
       '<div class="movement-top">' +
       '<span class="cat-badge" style="background:' + (cat ? cat.color : '#888') + '">' + escapeHtml(cat ? cat.name : '?') + '</span>' +
-      (m.isRecurring ? '<span class="badge-recurring">automatica</span>' : '') +
+      (m.prevista?'<span class="badge-recurring">prevista</span>':m.isRecurring ? '<span class="badge-recurring">automatica</span>' : '') +
       (m.recurringId && !m.isRecurring ? '<span class="badge-recurring">fissa</span>' : '') +
       (m.method ? '<span class="badge-split">' + escapeHtml(m.method) + '</span>' : '') +
       (m.splitGroupId ? '<span class="badge-split">Scontrino diviso</span>' : '') +
@@ -1548,12 +1557,18 @@ function renderRecurring() {
   }
   // Stato di questo mese: pagata, da pagare, saltata, disattivata (stesso calcolo della Home).
   const q = BudgetCalcoli.quadro(datiCalcolo(), new Date());
-  const pagate = new Set(q.portafoglio.fisseUscite.map(f => f.id));
+  const pagate = new Map(q.portafoglio.fisseUscite.map(f => [f.id,f]));
+  const previste = new Map(q.portafoglio.fisseDaUscireLista.map(f=>[f.id,f]));
   const meseOra = q.mese;
   const nomeOra = MESI_LUNGHI[+meseOra.slice(5) - 1];
-  $('fisse-intro').textContent=cap(nomeOra)+' · '+euro(q.portafoglio.fisseDaUscire)+' ancora da pagare. «Da pagare» indica che non risulta un pagamento registrato.';
+  const paid=q.portafoglio.fisseUscite.reduce((n,f)=>n+Math.round(f.amount*100),0);
+  $('fisse-intro').innerHTML=q.primaDellAvvio?'Prima dell’avvio del budget':
+    '<b>'+cap(nomeOra)+'</b><span class="fixed-totals"><span>Pagate<strong>'+eur(paid)+'</strong></span><span>Da pagare<strong>'+euro(q.portafoglio.fisseDaUscire)+'</strong></span></span>';
+  if(!q.primaDellAvvio&&[...previste.values()].some(f=>f.day<q.oggi))
+    $('fisse-intro').innerHTML+='<small>Da verificare · data passata senza pagamento registrato. Importo incluso in “Da pagare”.</small>';
   const rank=r=>r.active===false?4:r.dal&&meseOra<r.dal?3:pagate.has(r.id)?1:r.saltaMesi?.includes(meseOra)?2:0;
-  const sorted=cachedRecurring.slice().sort((a,b)=>$('fixed-order').value==='cost'?b.amount-a.amount:rank(a)-rank(b)||a.dayOfMonth-b.dayOfMonth);
+  const shownAmount=r=>pagate.get(r.id)?.amount??r.amount;
+  const sorted=cachedRecurring.slice().sort((a,b)=>$('fixed-order').value==='cost'?shownAmount(b)-shownAmount(a):rank(a)-rank(b)||a.dayOfMonth-b.dayOfMonth);
 
   list.innerHTML = sorted.map(rec => {
     const cat = getCategory(rec.category);
@@ -1564,18 +1579,24 @@ function renderRecurring() {
     else if (q.primaDellAvvio) { stato = ''; classe = ''; }
     else if (pagate.has(rec.id)) { stato = 'pagata'; classe = 'stato-ok'; }
     else if ((rec.saltaMesi || []).includes(meseOra)) { stato = 'saltata a ' + nomeOra; classe = 'stato-giallo'; }
+    else if(previste.get(rec.id)?.day<q.oggi){stato='da verificare';classe='stato-giallo'}
     else { stato = 'da pagare'; classe = 'stato-attesa'; }
-    const etichetta = rec.name + ', previsti ' + fmtEUR(rec.amount) + ' euro, giorno ' + rec.dayOfMonth + (stato ? ', ' + stato : '') + '. Tocca per le azioni.';
+    const actual=pagate.get(rec.id),due=previste.get(rec.id);
+    const price=actual?euro(actual.amount):'Previsti '+euro(rec.amount);
+    const difference=actual&&round2(actual.amount-actual.previsto)!==0?'Previsti '+euro(actual.previsto):'';
+    const when=due?'Prevista il '+fmtGiorno(due.day):'Giorno '+rec.dayOfMonth;
+    const etichetta = [rec.name,stato,price,difference,when].filter(Boolean).join(', ')+'. Tocca per le azioni.';
     return '<div class="recurring-item' + (attiva ? '' : ' inactive') + '" data-id="' + escapeHtml(rec.id) + '" role="button" tabindex="0" aria-label="' + escapeHtml(etichetta) + '">' +
       '<div class="recurring-info">' +
       '<div class="recurring-name">' + escapeHtml(rec.name) + '</div>' +
       '<div class="recurring-meta">' +
-      '<span>giorno ' + rec.dayOfMonth + '</span>' +
+      '<span>' + escapeHtml(when) + '</span>' +
       (cat && cat.name !== rec.name ? '<span>' + escapeHtml(cat.name) + '</span>' : '') +
       '</div>' +
       '</div>' +
       '<div class="recurring-dx">' +
-      '<div class="recurring-amount">Previsti ' + fmtEUR(rec.amount) + ' €</div>' +
+      '<div class="recurring-amount">' + price + '</div>' +
+      (difference?'<small class="expected-cost">'+difference+'</small>':'')+
       (stato ? '<span class="stato-fissa ' + classe + '">' + escapeHtml(stato) + '</span>' : '') +
       '</div>' +
       '</div>';
