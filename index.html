@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+
+<html lang="it">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, viewport-fit=cover" name="viewport"/>
+<meta content="#09564e" name="theme-color"/>
+<meta content="yes" name="apple-mobile-web-app-capable"/>
+<meta content="default" name="apple-mobile-web-app-status-bar-style"/>
+<meta content="Budget 2" name="apple-mobile-web-app-title"/>
+<title>Budget familiare 2</title>
+<meta content="noindex,nofollow" name="robots"/>
+<meta content="Budget familiare 2 · Area personale" name="description"/>
+<link href="https://mattiadambrosio97-rgb.github.io/budget-familiare-v2/" rel="canonical"/>
+<link href="icon.svg" rel="icon"/>
+<link href="manifest.json" rel="manifest"/>
+<link href="styles.css" rel="stylesheet"/>
+<link href="icon.svg" rel="icon" type="image/svg+xml"/>
+<!-- iOS non supporta SVG per l'icona home: serve un PNG. -->
+<link href="icon-180.png" rel="apple-touch-icon"/>
+</head>
+<body><button class="btn-link" id="loading">Verifica accesso…</button>
+<div class="update-banner hidden" id="update-banner">
+<span>Nuova versione disponibile</span>
+<button class="update-reload-btn" id="update-reload-btn">Aggiorna</button>
+</div>
+<!-- Firebase login gate (una volta per dispositivo) -->
+<section class="screen hidden" id="fb-login-screen">
+<div class="login-container">
+<div class="login-logo"><img alt="" height="74" src="icon.svg" width="74"/></div>
+<h1>Budget familiare 2</h1><p class="brief">Accedi con il tuo account Budget.</p>
+<form id="fb-login-form">
+<label>
+<span>Email</span>
+<input autocomplete="username" id="fb-email" required="" type="email"/>
+</label>
+<label>
+<span>Password</span>
+<input autocomplete="current-password" id="fb-password" required="" type="password"/>
+</label>
+<label class="toggle-inline login-remember">
+<input checked="" id="fb-remember" type="checkbox"/>
+<span>Ricordami su questo dispositivo</span>
+</label>
+<button class="btn-primary" type="submit">Accedi</button>
+<p class="error-msg" id="fb-login-error"></p>
+</form>
+</div>
+</section>
+<main class="hidden" id="app-container">
+<header class="app-header">
+<div class="header-title" id="header-title">Oggi</div>
+<button aria-live="polite" class="sync-indicator sync-syncing" id="sync-indicator" title="Stato della sincronizzazione" type="button">
+<span class="sync-dot"></span>
+<span class="sync-text" id="sync-text">Aggiornamento in corso</span>
+</button>
+</header>
+<!-- DASHBOARD MESE (schermata principale) -->
+<section class="screen app-screen active" id="month-screen">
+<div class="hero-card">
+<div class="hero-top">
+<div class="hero-label" id="hero-label">Oggi puoi spendere</div>
+<span class="hero-stato hidden" id="hero-stato"></span>
+</div>
+<div class="hero-value" id="hero-residuo">—</div>
+<details class="math"><summary>Come si calcola</summary><div class="hero-sub" id="hero-sub">—</div>
+<div class="hero-pace hidden" id="hero-pace"></div>
+</details><div class="hero-agg"><button id="hero-agg"></button><button class="hero-coda hidden" id="coda-banner" type="button"></button></div>
+</div>
+<div id="home-content"></div>
+</section>
+<!-- MOVIMENTI -->
+<section class="screen app-screen" id="movements-screen">
+<div class="month-header">
+<button aria-label="Mese precedente" class="month-nav" id="prev-month">‹</button>
+<h2 id="month-label">—</h2>
+<button aria-label="Mese successivo" class="month-nav" id="next-month">›</button>
+</div>
+<button class="btn-link torna-mese hidden" type="button">Torna a questo mese</button>
+<div class="movements-filters">
+
+
+
+<details id="filters"><summary id="filters-label">Filtri</summary><select aria-label="Categoria" id="movements-category-filter">
+<option value="">Tutte le categorie</option>
+</select><label class="toggle-inline">
+<input id="show-recurring-toggle" type="checkbox"/>
+<span>Mostra le fisse automatiche dei mesi passati</span>
+</label></details><select aria-label="Ordine" id="movements-sort">
+<option value="date">Più recenti</option>
+<option value="amount">Importo (dal più alto)</option>
+</select></div>
+<div class="movements-list" id="movements-list"></div>
+</section>
+<!-- RICORRENTI / ABBONAMENTI -->
+<section class="screen app-screen" id="recurring-screen">
+<p class="screen-intro" id="fisse-intro">Spese previste ogni mese, dalla più cara. Restano «da pagare» finché Claude non registra il pagamento. Tocca una spesa per modificarla, saltarla o disattivarla.</p>
+<select aria-label="Ordina spese fisse" id="fixed-order"><option value="day">Per stato e giorno</option><option value="cost">Più care</option></select><div class="recurring-list" id="recurring-list"></div>
+<details class="card add-fissa">
+<summary>Aggiungi una spesa fissa</summary>
+<form class="recurring-form" id="recurring-form">
+<label><span>Nome</span><input id="rec-name" maxlength="50" placeholder="Nome (es. Netflix)" required="" type="text"/></label>
+<label><span>Importo mensile (€)</span><input id="rec-amount" inputmode="decimal" min="0" placeholder="€/mese" required="" step="0.01" type="number"/></label>
+<label><span>Categoria</span><select id="rec-category" required="">
+<option value="">Categoria</option>
+</select></label>
+<label><span>Giorno del mese (1–28)</span><input id="rec-day" max="28" min="1" placeholder="Giorno del mese (1-28)" required="" type="number"/></label>
+<button class="btn-primary" type="submit">Salva spesa fissa</button>
+</form>
+</details>
+</section>
+<!-- COME FUNZIONA (sola lettura: i numeri li scrive Claude) -->
+<section class="screen app-screen" id="budget-screen">
+<div id="come-content"></div>
+</section>
+<!-- DIAGNOSI -->
+<section class="screen app-screen" id="diagnosi-screen">
+<div class="month-header">
+<button aria-label="Mese precedente" class="month-nav" id="diagnosi-prev">‹</button>
+<h2 id="diagnosi-month">—</h2>
+<button aria-label="Mese successivo" class="month-nav" id="diagnosi-next">›</button>
+</div>
+<button class="btn-link torna-mese hidden" type="button">Torna a questo mese</button>
+<div id="diagnosi-content"></div>
+</section>
+<!-- MODAL: Da processare -->
+<div aria-label="Da registrare con Claude" aria-modal="true" class="modal hidden" id="coda-modal" role="dialog">
+<div class="modal-content">
+<div class="modal-head"><h2>Da registrare con Claude</h2><button aria-label="Chiudi" class="modal-x" type="button">×</button></div>
+<p class="modal-hint">Lascia una nota o una foto. Per un audio usa «Detta» in Oggi. Quando Claude è disponibile, digli «processa tutto».</p>
+<form id="coda-form">
+<label>
+<span>Nota</span>
+<textarea id="coda-testo" maxlength="500" placeholder="Es. benzina 50 contanti" rows="2"></textarea>
+</label>
+<label class="coda-foto-label">
+<span>Foto dello scontrino</span>
+<input accept="image/*" id="coda-foto" type="file"/>
+</label>
+<p class="modal-hint" id="coda-foto-nome"></p>
+<button class="btn-primary" type="submit">Aggiungi alla coda</button>
+</form>
+<button class="btn-link" hidden="" id="retry-inbox">Coda non aggiornata · Riprova</button><div aria-live="polite" class="coda-list" id="coda-list"></div>
+<button class="btn-secondary" id="coda-close" type="button">Chiudi</button>
+</div>
+</div>
+<!-- MODAL: Aggiungi spesa -->
+<div aria-label="Aggiungi spesa" aria-modal="true" class="modal hidden" id="add-modal" role="dialog">
+<div class="modal-content">
+<div class="modal-head"><h2 id="add-title">Aggiungi spesa</h2><button aria-label="Chiudi" class="modal-x" type="button">×</button></div>
+<div class="quick"><button class="btn-link" id="coda-open-btn" type="button">Nota o foto</button><button class="btn-link" id="extra-audio" type="button">Detta</button></div><form class="add-form-modal" id="add-form">
+
+<div class="amount-row"><label>
+<span>Importo (€)</span>
+<input id="add-amount" inputmode="decimal" min="0" placeholder="0,00" required="" step="0.01" type="number"/>
+</label><button class="btn-link" id="open-split-btn" type="button">Dividi scontrino</button></div>
+<div class="campo-categoria">
+<span class="campo-titolo" id="add-cat-titolo">Categoria</span>
+<div aria-labelledby="add-cat-titolo" class="cat-rapide" id="add-cat-rapide" role="group"></div>
+</div>
+<label>
+<span>Oppure scegli fra tutte</span>
+<select id="add-category" required="">
+<option value="">Seleziona...</option>
+</select>
+</label>
+
+
+<details id="extras"><summary>Data, metodo e nota</summary><label>
+<span>Data</span>
+<input id="add-date" required="" type="date"/>
+</label><label>
+<span>Pagata con</span>
+<select id="add-method">
+<option value="">Non indicato</option>
+<option value="contanti">Contanti</option>
+<option value="carta">Carta</option>
+<option value="bonifico">Bonifico</option>
+</select>
+</label><label>
+<span>Nota (opzionale)</span>
+<input id="add-note" maxlength="80" placeholder="es. pizza da asporto" type="text"/>
+</label></details><div class="form-buttons">
+<button class="btn-primary" id="add-submit" type="submit">Salva spesa</button>
+<button class="btn-secondary" id="cancel-add" type="button">Annulla</button>
+</div>
+
+
+<button class="btn-link btn-link-danger hidden" id="delete-add" type="button">Elimina spesa</button>
+</form>
+</div>
+</div>
+<!-- MODAL: Modifica spesa ricorrente -->
+<div aria-label="Modifica spesa fissa" aria-modal="true" class="modal hidden" id="edit-recurring-modal" role="dialog">
+<div class="modal-content">
+<div class="modal-head"><h2>Modifica spesa fissa</h2><button aria-label="Chiudi" class="modal-x" type="button">×</button></div>
+<div id="payments"></div><form class="add-form-modal" id="edit-rec-form">
+<label><span>Nome</span>
+<input id="edit-rec-name" maxlength="50" required="" type="text"/>
+</label>
+<label><span>Importo (€/mese)</span>
+<input id="edit-rec-amount" inputmode="decimal" min="0" required="" step="0.01" type="number"/>
+</label>
+<label><span>Categoria</span>
+<select id="edit-rec-category" required="">
+<option value="">Seleziona...</option>
+</select>
+</label>
+<label><span>Giorno del mese (1-28)</span>
+<input id="edit-rec-day" max="28" min="1" required="" type="number"/>
+</label>
+<div class="form-buttons">
+<button class="btn-primary" type="submit">Salva modifiche</button>
+<button class="btn-secondary" id="cancel-edit-rec" type="button">Annulla</button>
+</div>
+<strong id="only-month"></strong><button class="btn-link" id="salta-edit-rec" type="button">Salta il pagamento di questo mese</button>
+<strong>Da ora in poi</strong><button class="btn-link" id="toggle-edit-rec" type="button">Disattiva questa spesa fissa</button>
+<button class="btn-link btn-link-danger" id="delete-edit-rec" type="button">Elimina questa spesa fissa</button>
+</form>
+</div>
+</div>
+<!-- MODAL: Split scontrino -->
+<div aria-label="Dividi scontrino" aria-modal="true" class="modal hidden" id="split-modal" role="dialog">
+<div class="modal-content">
+<div class="modal-head"><h2>Dividi scontrino</h2><button aria-label="Chiudi" class="modal-x" type="button">×</button></div>
+<p class="modal-hint">Dividi uno scontrino in più categorie. La data e la nota sono quelle della schermata Aggiungi spesa.</p>
+<div class="split-header" id="split-header"></div>
+<p class="error-msg" id="split-error" role="alert"></p><div id="split-rows"></div>
+<button class="btn-secondary" id="add-split-row" type="button">+ Aggiungi riga</button>
+<div class="split-total">Totale scontrino: <span id="split-total-amount">0,00</span> €</div>
+<div class="form-buttons">
+<button class="btn-primary" id="save-split" type="button">Salva suddivisione</button>
+<button class="btn-secondary" id="cancel-split" type="button">Annulla</button>
+</div>
+</div>
+</div>
+<!-- Azioni rapide: in basso sopra le schede sul telefono, in cima alla barra laterale da tablet -->
+<div class="azioni" id="azioni">
+<button aria-live="polite" class="audio-btn" id="audio-btn" type="button">
+<span aria-hidden="true" class="mic"><svg fill="none" height="20" stroke="currentColor" stroke-width="2" viewbox="0 0 24 24" width="20"><rect height="13" rx="3" width="6" x="9" y="2"></rect><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"></path></svg></span>
+<span id="audio-testo">Detta</span>
+</button>
+<button class="azione-sec audio-annulla hidden" id="audio-annulla" type="button">Annulla</button>
+<button class="azione-sec" id="top-add-btn" type="button"><span aria-hidden="true">+</span> Spesa</button>
+</div>
+<nav aria-label="Sezioni" class="bottom-nav">
+<button aria-current="page" class="nav-btn active" data-screen="month-screen" type="button">
+<span class="nav-icon"><svg aria-hidden="true" viewbox="0 0 24 24"><rect height="15.5" rx="3" width="17" x="3.5" y="5"></rect><path d="M3.5 10h17M8 3v4M16 3v4"></path><circle class="nav-pieno" cx="12" cy="15" r="1.6"></circle></svg></span>
+<span class="nav-label">Oggi</span>
+</button>
+<button class="nav-btn" data-screen="movements-screen" type="button">
+<span class="nav-icon"><svg aria-hidden="true" viewbox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"></path><circle class="nav-pieno" cx="4.5" cy="6" r="1.3"></circle><circle class="nav-pieno" cx="4.5" cy="12" r="1.3"></circle><circle class="nav-pieno" cx="4.5" cy="18" r="1.3"></circle></svg></span>
+<span class="nav-label">Movimenti</span>
+</button>
+<button class="nav-btn" data-screen="recurring-screen" type="button">
+<span class="nav-icon"><svg aria-hidden="true" viewbox="0 0 24 24"><path d="M19.5 9A8 8 0 0 0 5 7.5M4.5 15A8 8 0 0 0 19 16.5"></path><path d="M5 3.5v4h4M19 20.5v-4h-4"></path></svg></span>
+<span class="nav-label">Fisse</span>
+</button>
+<button class="nav-btn" data-screen="diagnosi-screen" type="button">
+<span class="nav-icon"><svg aria-hidden="true" viewbox="0 0 24 24"><path d="M4 20h16"></path><rect height="6.5" rx="1" width="3.5" x="5.5" y="11"></rect><rect height="11.5" rx="1" width="3.5" x="10.5" y="6"></rect><rect height="4.5" rx="1" width="3.5" x="15.5" y="13"></rect></svg></span>
+<span class="nav-label">Il mese</span>
+</button>
+<button class="nav-btn" data-screen="budget-screen" type="button">
+<span class="nav-icon"><svg aria-hidden="true" viewbox="0 0 24 24"><path d="M12 6.5C10 5 7 4.5 3.5 5v13.5c3.5-.5 6.5 0 8.5 1.5 2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zM12 6.5V20"></path></svg></span>
+<span class="nav-label">Regole</span>
+</button>
+</nav>
+<button class="btn-primary" hidden="" id="note-alt">Scrivi una nota</button><div class="toast" id="toast" role="status"></div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="calcoli.js"></script>
+<script src="coda.js"></script>
+<script src="app.js"></script>
+<script>
+    // Service Worker con rilevamento aggiornamenti.
+    // Flusso corretto (chiude il loop del banner "Aggiorna"):
+    //   1. quando un nuovo SW e' "installed" e c'e' gia' un controller, mostra il banner;
+    //   2. al clic, la pagina manda SKIP_WAITING AL SW IN WAITING (non al controller
+    //      vecchio, che ignorerebbe il messaggio lasciando il nuovo SW bloccato e il
+    //      banner a ricomparire a ogni reload);
+    //   3. il nuovo SW si attiva, scatta 'controllerchange', e SOLO li' si ricarica una volta.
+    // window.__swWaiting tiene il riferimento al SW da promuovere; lo usa il bottone in app.js.
+    if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.__swWaiting = null;
+      window.addEventListener('load', async () => {
+        try {
+          const reg = await navigator.serviceWorker.register('sw.js');
+          function promote(sw) {
+            // Banner solo se c'e' gia' un controller (utente sulla vecchia versione).
+            if (sw && sw.state === 'installed' && navigator.serviceWorker.controller) {
+              window.__swWaiting = sw;
+              if (typeof showUpdateBanner === 'function') showUpdateBanner();
+            }
+          }
+          if (reg.waiting) promote(reg.waiting);
+          reg.addEventListener('updatefound', () => {
+            const nw = reg.installing;
+            if (!nw) return;
+            nw.addEventListener('statechange', () => promote(nw));
+          });
+          // Controlla aggiornamenti periodicamente (PWA installata su mobile).
+          setInterval(() => reg.update().catch(() => {}), 60 * 1000);
+          // Quando il nuovo SW prende il comando, ricarica una sola volta.
+          let refreshing = false;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            if (refreshing || !window.__swWaiting || document.querySelector(".modal:not(.hidden),.registra")) return;
+            refreshing = true;
+            window.location.reload();
+          });
+        } catch (e) {}
+      });
+    }
+  </script>
+</body>
+</html>
