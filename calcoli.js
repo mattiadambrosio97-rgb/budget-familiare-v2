@@ -59,7 +59,11 @@
     for (const c of data.categories || []) g[c.id] = c.group || 'variabile';
     return g;
   }
-  function budgetDi(settings, id) {
+  function budgetDi(settings, id, mese) {
+    if(mese >= '2027-01'){
+      if(id==='spesa-casa')return 600;
+      if(id==='spese-libere')return 300;
+    }
     const b = settings.budget || {};
     return b[id] != null ? num(b[id]) : (BUDGET_DEFAULT[id] || 0);
   }
@@ -108,7 +112,7 @@
 
   function speseLibereAl(data, giorno) {
     const settings = data.settings || {};
-    const budget = budgetDi(settings, 'spese-libere');
+    const budget = budgetDi(settings, 'spese-libere', monthOf(giorno));
     const mese = monthOf(giorno);
     let prima = 0, quelGiorno = 0, totale = 0;
     for (const m of spese(data)) {
@@ -271,7 +275,7 @@
 
     const delMese = spese(data).filter(m => monthOf(itemDay(m.date)) === mese);
     const barre = BARRE.map(id => ({
-      id: id, name: nomi[id] || id, budget: budgetDi(settings, id),
+      id: id, name: nomi[id] || id, budget: budgetDi(settings, id, mese),
       speso: somma(delMese.filter(m => m.category === id))
     }));
 
@@ -364,7 +368,7 @@
     if (monthOf(oggi) === mese) {
       const gr = gruppi(data);
       const budgetRestante = round(Object.keys(gr).filter(id => gr[id] === 'variabile').reduce((a, id) => {
-        const b = budgetDi(settings, id);
+        const b = budgetDi(settings, id, mese);
         return a + Math.max(b - somma(delMese.filter(m => m.category === id)), 0);
       }, 0));
       const fisseDaUscire = somma(fisseDelMese(data, mese).daUscire);
@@ -391,7 +395,7 @@
     const categorie = (data.categories || [])
       .map(c => {
         const speso = round(perCategoria[c.id] || 0);
-        const budget = c.group === 'variabile' ? budgetDi(settings, c.id) : 0;
+        const budget = c.group === 'variabile' ? budgetDi(settings, c.id, mese) : 0;
         return { id: c.id, name: c.name, group: c.group, speso: speso, budget: budget, sforo: budget > 0 && speso > budget ? round(speso - budget) : 0 };
       })
       .filter(c => c.speso > 0 || c.budget > 0)
@@ -459,7 +463,85 @@
     return out;
   }
 
-  return { quadro, bonificoInizioMese, diagnosi, fisseDelMese, riservaImposta, nettoEntrata, dayKey, itemDay, addMonths, crediti };
+  // Importi in centesimi. Il finanziamento anticipato non equivale al pagamento.
+  function bilancioPrevisto(data, now) {
+    const oggi = dayKey(now || new Date()), mese = monthOf(oggi);
+    const cent = n => Math.round(num(n)*100);
+    const entrate = cent(data.settings?.entrateNetteBudget ?? 2000);
+    const scad = Object.fromEntries(alive(data.scadenze).map(s=>[s.id,s]));
+    const pagato = new Map();
+    let registrato=0, futuro=0, escluso=0, incassi=0;
+    for (const m of spese(data)) {
+      const giorno=itemDay(m.date), a=cent(m.amount);
+      if (m.scadenzaId) pagato.set(m.scadenzaId,(pagato.get(m.scadenzaId)||0)+a);
+      if(monthOf(giorno)!==mese) continue;
+      if(giorno<=oggi) registrato+=a;
+      else futuro+=a;
+      if(pagaTasseDelReddito(m,scad)) escluso+=a;
+    }
+    for(const v of alive(data.incomeItems)){
+      const g=itemDay(v.receivedDate);
+      if(v.status==='arrivata' && monthOf(g)===mese && g<=oggi) incassi+=cent(nettoEntrata(v,data.settings).lordo);
+    }
+    const aperte=fisseDelMese(data,mese).daUscire;
+    const fisse=aperte.reduce((a,f)=>a+cent(f.amount),0);
+    const voci=[],senzaData=[];
+    let saldo=entrate-registrato-futuro+escluso-fisse;
+    for(const s of elencoScadenze(data,oggi)){
+      if(s.daRiserva || pagaTasseDelReddito({category:s.category,scadenzaId:s.id},scad)) continue;
+      const a=cent(s.amount)-(pagato.get(s.id)||0);
+      if(a<=0)continue;
+      if(!s.date){senzaData.push({nome:s.name,a});continue}
+      if(monthOf(s.date)>mese)continue;
+      voci.push({nome:s.name,a});
+      saldo-=a;
+    }
+    return {entrate,incassi,registrato,futuro,escluso,fisse,aperte,voci,senzaData,saldo};
+  }
+
+  // Classificazione indicativa. Il movimento resta unico nel totale.
+  function reparto(m) {
+    if (['cibo','casa','altro'].includes(m.reparto)) return m.reparto;
+    const t=[m.note,m.merchant,m.description].filter(Boolean).join(' ').normalize('NFD')
+      .replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+    if (/\b(deco|sole *365|infante|despar|ete|eurospin|maiora|marzullo|maceller\w*|panific\w*|fruttivend\w*|pescher\w*|cibo|cenone|alimentari)\b/.test(t))return 'cibo';
+    if (/\b(normal|tedi|iper *mondo *casa|iper *home|cines[ei]|pepco|action|tiger|folletto|eol|jysk|ikea|leroy merlin|articoli casa|prodotti per la casa)\b/.test(t))return 'casa';
+    return 'altro';
+  }
+  function pianoFamiglia(data,oggi){
+    const mese=monthOf(oggi),anno=Math.max(2027,Number(mese.slice(0,4)));
+    const n=mese<'2027-01'?0:Number(mese.slice(5));
+    const mov=spese(data).filter(m=>itemDay(m.date)<=oggi);
+    const cent=m=>Math.round(num(m.amount)*100);
+    const tipi=gruppi(data);
+    let occasionali=0,auto=0,autoMese=0;
+    for(const m of mov){
+      const g=itemDay(m.date);
+      if(g<'2027-01-01')continue;
+      if(m.category==='auto'&&m.scadenzaId){
+        auto+=cent(m);
+        if(monthOf(g)===mese)autoMese+=cent(m);
+      }else if(monthOf(g)===mese && tipi[m.category]==='cassaforte' &&
+        !pagaTasseDelReddito(m,scadById(data))) occasionali+=cent(m);
+    }
+    const ledger=alive(data.familyLedger).filter(x=>x.date<=oggi);
+    let anticipo=0,saved=0,before=0;
+    for(const x of ledger){
+      const a=cent(x);
+      if(x.kind==='anticipo')anticipo+=a;
+      if(x.kind==='rientro')anticipo-=a;
+      if(!['risparmio','prelievo'].includes(x.kind)||!x.date.startsWith(anno+'-'))continue;
+      const valore=x.kind==='prelievo'?-a:a;
+      saved+=valore;
+      if(monthOf(x.date)<mese)before+=valore;
+    }
+    const target=n*20000;
+    return {anno,n,anticipo,saved,target,recupero:Math.max(0,target-20000-before),
+      mancano:Math.max(0,target-saved),occasionali,autoMese,auto,
+      quotaAuto:10000*mesiCompresi('2027-01',mese)};
+  }
+  function scadById(data){return Object.fromEntries(alive(data.scadenze).map(x=>[x.id,x]))}
+  return { pianoFamiglia, reparto, bilancioPrevisto, quadro, bonificoInizioMese, diagnosi, fisseDelMese, riservaImposta, nettoEntrata, dayKey, itemDay, addMonths, crediti };
 });
 
 // Uso da riga di comando: legge {azione, data, now, mese, saldo} da stdin e stampa il risultato.

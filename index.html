@@ -58,7 +58,9 @@
 <!-- DASHBOARD MESE (schermata principale) -->
 <section class="screen app-screen active" id="month-screen">
 <div id="overview" hidden>
-  <div class="summary-block"><div class="dash-main">
+  <div class="summary-block">
+  <div id="month-result" aria-live="polite"></div>
+  <details id="ordinary"><summary>Budget ordinario e simulatore</summary><div class="dash-main">
     <div id="wallet" aria-live="polite"></div>
     <div id="scenario">
       <div class="dash-row"><button type="button" id="plan-button" aria-expanded="false" aria-controls="plan-fields">Simula una spesa</button><button type="button" id="plan-clear" hidden>Azzera</button></div>
@@ -75,12 +77,12 @@
       </form>
     </div>
   </div>
-  <div id="glance"></div>
+  </details><div id="glance"></div>
   <details id="asset-detail"><summary>Proiezione del patrimonio</summary><div id="wealth" class="dash-panel"></div></details>
   </div>
   <div class="analysis-block">
     <div class="dash-panel" id="caps"></div>
-    <div id="outlook" class="dash-panel" tabindex="-1"></div>
+    <details id="trend-detail"><summary>Andamento del solo budget ordinario</summary><div id="outlook" class="dash-panel" tabindex="-1"></div></details>
   </div>
 </div>
 <div class="hero-card">
@@ -93,6 +95,27 @@
 <div class="hero-pace hidden" id="hero-pace"></div>
 </details><div class="hero-agg"><button id="hero-agg"></button><button class="hero-coda hidden" id="coda-banner" type="button"></button></div>
 </div>
+<div id="family-view"></div>
+<details id="family-tools"><summary>Registra saldi, anticipi e risparmio</summary>
+<form id="family-form">
+<label>Operazione<select id="family-kind">
+<option value="saldi">Aggiorna i saldi di oggi</option>
+<option value="anticipo">Anticipo da reintegrare</option>
+<option value="rientro">Reintegro di un anticipo</option>
+<option value="risparmio">Nuovo risparmio in Tinaba</option>
+<option value="prelievo">Risparmio utilizzato</option>
+</select></label>
+<div id="family-balances">
+<label>Fineco (€)<input name="fineco" required type="number" step=".01" inputmode="decimal"></label>
+<label>Contanti, esclusa la busta (€)<input name="contanti" required type="number" step=".01" min="0" inputmode="decimal"></label>
+<label>Busta personale (€)<input name="busta" required type="number" step=".01" min="0" inputmode="decimal"></label>
+<label>Tinaba (€)<input name="tinaba" required type="number" step=".01" min="0" inputmode="decimal"></label>
+<label>Investimenti (€)<input name="azioni" required type="number" step=".01" min="0" inputmode="decimal"></label>
+</div>
+<div id="family-entry" hidden><label>Importo (€)<input name="amount" type="number" step=".01" min=".01" inputmode="decimal" disabled required></label>
+<label>Data<input name="day" type="date" disabled required></label></div>
+<p id="family-hint"></p><button class="btn-primary" type="submit">Registra</button>
+<p id="family-error" role="alert"></p></form><div id="family-log"></div></details>
 <div id="home-content"></div>
 </section>
 <!-- MOVIMENTI -->
@@ -193,6 +216,8 @@
 </label>
 
 
+<label id="add-fixed-row" hidden>Collega a una fissa<select id="add-fixed"></select></label>
+<label id="reparto-label" hidden>Spesa e casa<select id="reparto"><option value="">Automatico dalla nota</option><option value="cibo">Alimentari</option><option value="casa">Prodotti per la casa</option><option value="altro">Da distinguere</option></select></label>
 <details id="extras"><summary>Data, metodo e nota</summary><label>
 <span>Data</span>
 <input id="add-date" required="" type="date"/>

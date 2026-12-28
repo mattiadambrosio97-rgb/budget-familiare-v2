@@ -1665,3 +1665,71 @@ body{--danger:#b21c28;--arancio-testo:#a73b06}
 #fisse-intro small,.expected-cost,.limit-note{color:var(--text-muted);font-size:14px}
 .limit-note{margin:0 0 8px;text-align:right}
 #overview #caps .free-hint.exceeded{color:var(--danger)}
+#month-result{padding:16px;font-variant-numeric:tabular-nums}
+.mr-total{padding:18px;border-radius:14px;color:#075b32;background:#e6f5e9;display:grid;gap:4px;margin-bottom:8px}
+.mr-total.mr-minus{color:#98261a;background:#fff0e9}
+.mr-total strong{font-size:clamp(34px,4vw,46px);line-height:1.15;letter-spacing:-1px}
+.mr-total span,.mr-late{font-size:14px;line-height:1.35}
+.mr-line{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:5px;padding:10px 0;font-size:16px}
+.mr-line b{white-space:nowrap}
+#month-result summary{list-style:none;cursor:pointer}
+#month-result summary span:after{content:" ⌄"}
+#month-result details[open] summary span:after{content:" ⌃"}
+#month-result details>.mr-line{padding:5px 10px;font-size:14px;background:#faf8f3}
+.mr-real{border-top:1px solid #dedacc;color:#096335}
+.mr-late{color:#86500a;padding-top:6px}
+#ordinary>summary,#trend-detail>summary{padding:14px 16px;font-weight:650;border-top:1px solid #e8e4da;cursor:pointer}
+#caps .meter .track+.dash-row{margin-top:5px;font-size:14px}
+#caps .meter .dash-row{flex-wrap:wrap}
+#month-result summary .mr-line{flex:1;color:#322c24;font-weight:400}
+#month-result summary span:after,#month-result details[open] summary span:after{content:none}
+#caps details{margin-top:12px}
+#caps details summary{min-height:44px}
+#family-view{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:16px;margin:12px 0}
+.family-panel,#family-tools{background:white;border:1px solid #e9e1d3;border-radius:20px;padding:18px;min-width:0}
+.family-panel h2{font-size:19px;margin:0 0 6px}
+.family-panel .mr-line,.house-split .mr-line,.family-plan .mr-line{padding:5px 0;font-size:15px}
+.fam-note,#family-tools p,.house-split small,.family-plan small{font-size:14px;line-height:1.45;color:#61594d;margin:6px 0}
+#family-tools{margin-bottom:14px;padding-block:6px}
+#family-tools>summary,.family-link{color:#086630;font-weight:650;min-height:44px;display:flex;align-items:center;font-size:15px;cursor:pointer}
+#family-form label{display:grid;gap:4px;padding-top:10px;font-weight:600}
+#family-form :is(input,select){min-height:46px;font-size:16px;max-width:100%;width:100%;border:1px solid #baa;border-radius:9px;padding:9px;background:white;color:#29261f}
+#family-balances{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
+#family-form [hidden],#reparto-label[hidden]{display:none!important}
+#family-form #family-error{color:#a12716}
+.family-record{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid #eee8df}
+.family-record .mr-line{flex:1}
+.family-record button{color:#9e3e1a}
+#month-result .mr-spent{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin:0 2px 12px}
+.mr-spent strong{font-size:25px;letter-spacing:-.7px}
+#overview .house-split,.house-split,.family-plan{background:#f8f6f1;border-radius:12px;padding:8px 12px;margin:10px 0}
+#overview #glance button{min-height:48px;color:#086630;font-size:14px;font-weight:650}
+#overview #caps .meter{padding:9px 0}
+#overview #caps .meter+.meter{border-top:1px solid #ede9de}
+#family-view .track i{background:#078342}
+#family-view .family-link{margin-top:5px}
+@media(max-width:600px){
+ #overview #caps .meter .dash-row,#month-result .mr-line{font-size:15px}
+ #family-view{gap:12px}
+ .family-panel,#family-tools{padding-inline:14px}
+ .mr-total strong{font-size:34px}
+ #family-tools>summary{font-size:14px}
+}
+
+.family-link{background:#e5f6e8;color:#075b32;border:0;border-radius:12px;padding:10px 14px;cursor:pointer}
+.family-record .family-link{background:#fff1e9}
+.ordinary-net{border-top:1px solid #e8e4da;margin-top:8px;font-weight:600}
+.ordinary-net .mr-line{font-size:14px}
+#overview .meter small{color:#5f574a}
+#family-form select{min-width:0}
+#family-form label{min-width:0}
+#family-tools{scroll-margin:90px}
+#family-tools input{scroll-margin:100px}
+#family-view .family-link{justify-content:center;width:100%}
+@media(min-width:768px){#family-view{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+#month-result .mr-real summary .mr-line{color:#086334}
+#month-result details.mr-real>.mr-line{color:var(--text)}
+#add-fixed-row[hidden]{display:none!important}
+#month-result .mr-real{margin-bottom:5px}
+#overview .meter .dash-row strong{font-size:15px}

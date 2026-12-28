@@ -9,7 +9,7 @@ const FB_PATH = '/budget';
 const FB_URL = 'https://agenda-f3298-default-rtdb.europe-west1.firebasedatabase.app' + FB_PATH + '.json';
 // Scritte dall'app. Le chiavi vecchie (caps, sinking, income, anchor) restano nel database
 // ma l'app non le legge piu' e, col push a PATCH, non le tocca.
-const SYNC_KEYS = ['movements', 'recurring'];
+const SYNC_KEYS = ['movements', 'recurring', 'familyLedger'];
 // Scritte solo da Claude (budget_dati.py): l'app le riceve e non le rimanda mai.
 const READONLY_KEYS = ['settings', 'incomeItems', 'installments', 'taxPayments', 'scadenze', 'cassaforte'];
 
@@ -45,7 +45,7 @@ const CATEGORIES = [
   { id: 'tasse', name: 'Tasse', color: '#44403c', group: 'cassaforte' },
   { id: 'rate', name: 'Rate', color: '#57534e', group: 'cassaforte' }
 ];
-const GROUP_LABELS = { variabile: 'Portafoglio', fissa: 'Fisse del portafoglio', cassaforte: 'Cassaforte' };
+const GROUP_LABELS = { variabile: 'Portafoglio', fissa: 'Fisse del portafoglio', cassaforte: 'Altre spese' };
 
 
 const MIN_MONTH = new Date(2026, 4, 1); // maggio 2026 (mese 4 = maggio, 0-indexed)
@@ -72,7 +72,7 @@ function saveList(key,rows){
   try{
     const s=snapshot();
     if(!s.settings || !client.auth().currentUser) return false;
-    const original=new Map(s[key].map(row=>[row.id,JSON.stringify(row)]));
+    const original=new Map((s[key]||[]).map(row=>[row.id,JSON.stringify(row)]));
     const changed=rows.filter(row=>original.get(row.id)!==JSON.stringify(row));
     if(!changed.length)return true;
     // Un annullamento deve succedere alla cancellazione anche nello stesso millisecondo.
@@ -127,7 +127,7 @@ async function synchronize(){
     const patch={};
     for(const k of [...SYNC_KEYS,...READONLY_KEYS]){
       if(data[k]==null && READONLY_KEYS.includes(k) && k!=='settings')continue;
-      const parsed=JSON.parse(data[k]);
+      const parsed=k==='familyLedger'&&data[k]==null?[]:JSON.parse(data[k]);
       if(k==='settings' && (!parsed || typeof parsed!=='object' || Array.isArray(parsed)))throw Error();
       if(!['settings','cassaforte','installments'].includes(k)&& !Array.isArray(parsed))throw Error();
       next[k]=parsed;
@@ -332,7 +332,17 @@ function disegnaCategorieRapide() {
   }).join('');
 }
 function segnaCategoriaRapida() {
+  $('reparto-label').hidden=$('add-category').value!=='spesa-casa';
   const scelta = document.getElementById('add-category').value;
+  const select=$('add-fixed');
+  const current=select.value;
+  select.replaceChildren(new Option('Spesa autonoma',''));
+  const day=$('add-date').value||todayISO();
+  const due=BudgetCalcoli.fisseDelMese(datiCalcolo(),day.slice(0,7)).daUscire;
+  for(const x of due.filter(x=>x.category===scelta))select.add(new Option(x.name+' · '+euro(x.amount),x.id));
+  const blocked=editingMovementId&&loadMovements().some(m=>m.id===editingMovementId&&(m.recurringId||m.scadenzaId));
+  $('add-fixed-row').hidden=!!blocked||select.options.length===1;
+  select.value=Array.from(select.options).some(o=>o.value===current)?current:'';
   document.querySelectorAll('#add-cat-rapide .cat-pillola').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cat === scelta)));
 }
 
@@ -354,6 +364,8 @@ function openAddModal(mov) {
   }
   document.getElementById('coda-open-btn').classList.toggle('hidden', modifica);
   disegnaCategorieRapide();
+  $('reparto').value=mov?.reparto||'';
+  segnaCategoriaRapida();
   document.getElementById('add-modal').classList.remove('hidden');
   $('add-amount').focus({preventScroll:true});
 }
@@ -387,6 +399,7 @@ function togliMovimenti(ids) {
 }
 
 function bindAdd() {
+  $('add-date').addEventListener('change',segnaCategoriaRapida);
   document.getElementById('top-add-btn').addEventListener('click', function () { openAddModal(); });
   document.getElementById('cancel-add').addEventListener('click', closeAddModal);
   // Una pillola sceglie la categoria; la tendina resta per tutte le altre.
@@ -439,12 +452,24 @@ function bindAdd() {
       nuovoId = nuova.id;
       movs.push(nuova);
     }
+    const edited=movs.find(x=>x.id===(editingMovementId||nuovoId));
+    if(edited){
+      if(!$('add-fixed-row').hidden&&$('add-fixed').value){
+        const id=$('add-fixed').value;
+        const open=BudgetCalcoli.fisseDelMese(datiCalcolo(),dateStr.slice(0,7)).daUscire;
+        if(!open.some(x=>x.id===id&&x.category===category)){showToast('Fissa già registrata o cambiata. Verifica prima di salvare.',true);return}
+        edited.recurringId=id;
+      }
+      if(category==='spesa-casa'&&$('reparto').value)edited.reparto=$('reparto').value;
+      else delete edited.reparto;
+    }
     const ok = saveMovements(movs);
     if (!ok) {
       showToast('Spesa non salvata. Riprova.', true);
       return;
     }
     closeAddModal();
+    renderRecurring();
     cachedMovements = filterMovementsByMonth(currentMonth);
     renderMonth();
     renderMovements();
@@ -567,6 +592,7 @@ function bindSplit() {
     }
     splitModal.classList.add('hidden');
     closeAddModal();
+    renderRecurring();
     cachedMovements = filterMovementsByMonth(currentMonth);
     renderMonth();
     renderMovements();
@@ -639,14 +665,28 @@ function renderMonth() {
 // SCHERMATA PRINCIPALE: numeri da calcoli.js
 // ============================================================
 function datiCalcolo() {
+  // Le rilevazioni della famiglia completano lo storico senza riscrivere settings.
+  const settings=lsRead('settings',{}), familyLedger=lsRead('familyLedger',[]);
+  const rilevazioni=activeOnly(familyLedger).filter(x=>x.kind==='saldi'&&x.date<=todayISO())
+    .sort((a,b)=>a.date.localeCompare(b.date)||a._modTs-b._modTs).map(x=>({...x,data:x.date}));
+  if(rilevazioni.length){
+    const storico=settings.patrimonio?.storico||[];
+    settings.patrimonio={...settings.patrimonio,storico:[...storico,...rilevazioni]};
+  }
+  let cassaforte=lsRead('cassaforte',null);
+  const last=rilevazioni.at(-1);
+  if(last&&(!cassaforte||last.data>cassaforte.data||(last.data===cassaforte.data&&last._modTs>cassaforte.ts))){
+    cassaforte={...cassaforte,saldo:last.tinaba,data:last.data,ts:last._modTs};
+  }
   return {
     movements: loadMovements(),
+    familyLedger,
     recurring: loadRecurring(),
     incomeItems: lsRead('incomeItems', []),
     taxPayments: lsRead('taxPayments', []),
     scadenze: lsRead('scadenze', []),
-    cassaforte: lsRead('cassaforte', null),
-    settings: lsRead('settings', {}),
+    cassaforte,
+    settings,
     categories: CATEGORIES
   };
 }
@@ -683,17 +723,15 @@ function htmlCassaforte(c) {
   if (!c) return '<p class="money-hint">Manda a Claude il saldo di Tinaba: l’app lo usa per calcolare la parte libera della cassaforte.</p>';
   // Prima il conto vero, poi il fondo che non si tocca, poi a cosa servono i soldi rimasti.
   const r = [rigaSoldi('Tinaba dichiarato · '+(fmtGiorno(c.dataSaldo)||'data da verificare'),euro(c.saldoDichiarato)),rigaSoldi('Bonifici successivi',conSegno(round2(c.saldoTinaba-c.saldoDichiarato)))];
-  if (c.entrateDaSistemare) r.push(rigaSoldi('+ Entrate arrivate su Fineco', fmtEUR(c.entrateDaSistemare) + ' €'));
-  if (c.speseDaSistemare) r.push(rigaSoldi('− Spese della cassaforte anticipate da Fineco', fmtEUR(c.speseDaSistemare) + ' €', 'neg'));
-  r.push(rigaSoldi('Cassaforte calcolata',euro(c.saldo),'quadro-margin'));
+  r.push(rigaSoldi('Tinaba dopo i giroconti',euro(c.saldoTinaba),'quadro-margin'));
   r.push(rigaSoldi('− Fondo emergenze (non si tocca)', fmtEUR(c.risparmio) + ' €', 'neg'));
-  r.push(saldoRiga('Saldo dopo il fondo',round2(c.saldo - c.risparmio)));
+  r.push(saldoRiga('Saldo dopo il fondo',round2(c.saldoTinaba - c.risparmio)));
   r.push(rigaSoldi('− Riserva per l’imposta', fmtEUR(Math.max(c.riservaImposta - c.riservaFinanziata, 0)) + ' €', 'neg'));
   r.push(rigaSoldi('− Scadenze dei prossimi 12 mesi', fmtEUR(c.scadenzeDestinate) + ' €', 'neg'));
-  r.push(saldoRiga('Saldo dopo gli impegni',c.libero));
+  r.push(saldoRiga('Saldo dopo gli impegni',round2(c.saldoTinaba-c.destinato)));
   let nota = '';
   const r0 = (lsRead('settings', {}).risparmio || {});
-  if (r0.mensile) nota += ' Il fondo emergenze cresce di ' + tondo(r0.mensile) + ' € al mese.';
+  if (r0.mensile) nota += ' La soglia prevista del fondo aumenta di ' + tondo(r0.mensile) + ' € al mese.';
   return righe(r) + '<p class="money-hint">' + escapeHtml(nota) + '</p>';
 }
 function round2(n) { return Math.round(n * 100) / 100; }
@@ -755,7 +793,7 @@ function calcolaPatrimonio() {
   const [fy, fm] = f.data.slice(0, 7).split('-').map(Number);
   const mesiFondo = rs.dal ? Math.max(0, (fy - +rs.dal.slice(0, 4)) * 12 + (fm - +rs.dal.slice(5, 7)) + 1) : 0;
   const fondo = (+rs.base || 0) + (+rs.mensile || 0) * mesiFondo;
-  const liquidita = (+f.fineco || 0) + (+f.contanti || 0) + Math.max((+f.tinaba || 0) - fondo, 0);
+  const liquidita = round2(tot-(+f.azioni||0));
   // Un punto per mese: l'ultima fotografia di ogni mese, al massimo gli ultimi 12.
   const perMese = {};
   for (const x of st) perMese[x.data.slice(0, 7)] = x;
@@ -781,7 +819,7 @@ function htmlPatrimonio(nudo) {
   if (!P) return '';
   const { f, tot, cr, crNetto, aParte, liquidita, mesi } = P;
   const testa = '<div class="pat-liquidita"><span>Liquidità</span><strong>' + escapeHtml(fmtEUR(liquidita) + ' €') + '</strong>' +
-    '<p>Fineco, contanti e Tinaba oltre il fondo, al ' + escapeHtml(giornoBreve(f.data)) + '.</p></div>';
+    '<p>Fineco, contanti, busta e Tinaba, al ' + escapeHtml(giornoBreve(f.data)) + '.</p></div>';
   const r = [
     rigaSoldi('Conto Fineco', fmtEUR(+f.fineco || 0) + ' €'),
     rigaSoldi('Contanti', fmtEUR(+f.contanti || 0) + ' €'),
@@ -795,7 +833,7 @@ function htmlPatrimonio(nudo) {
     r.push(rigaSoldi('= Patrimonio con i crediti', fmtEUR(tot + crNetto) + ' €', 'quadro-margin quadro-totale'));
   }
   if (!nudo) for (const c of aParte) r.push(rigaSoldi('A parte, data incerta: ' + c.nome, fmtEUR(c.netto) + ' €', 'riga-aparte'));
-  const nota = 'Conti, contanti e azioni: saldi del ' + giornoBreve(f.data) + '. Si aggiornano il primo del mese.';
+  const nota = 'Fotografia al ' + giornoBreve(f.data) + '. Aggiorna i saldi dopo i bonifici.';
   const grafico = (mesi.length >= 2 ? graficoPatrimonio(mesi, nudo ? 320 : 600) : '') + '<p class="money-hint">' + escapeHtml(nota) + '</p>';
   return nudo ? righe(r) + grafico : riquadro('Patrimonio', testa + righe(r) + htmlConfrontoPatrimonio(P.diff) + grafico);
 }
@@ -884,14 +922,19 @@ function quadroVisivo(data,q,plan=[0,0,0]){
     const cf=data.cassaforte;
     const bank=cf?cents(cf.saldo)+sum(moves.filter(t=>date(t.date)<=snap.data &&
       (date(t.date)>date(cf.data)||(date(t.date)===date(cf.data)&&t.ts>cf.ts))),t=>cents(t.amount)*(t.verso==='tinaba'?1:-1)):null;
-    const reconcile=g&&date(cf.data)<=snap.data&&bank===cents(snap.tinaba)&&
+    // Se il saldo di riferimento è più recente, verifica la fotografia precedente.
+    const prec=alive(data.settings?.patrimonio?.storico).filter(s=>s.data<snap.data).sort((a,b)=>a.data.localeCompare(b.data)).at(-1);
+    const checkPrior=prec&&moves.filter(t=>date(t.date)>prec.data&&date(t.date)<=snap.data).length===1&&g&&
+      cents(prec.tinaba)+(g.verso==='fineco'?-1:1)*cents(g.amount)===cents(snap.tinaba);
+    const reconcile=snap.kind!=='saldi'&&g&&cf&&((date(cf.data)<=snap.data&&bank===cents(snap.tinaba))||checkPrior)&&
       cents(g.fineco)===cents(snap.fineco)&&cents(g.contanti)===cents(snap.contanti);
     const adjustment=reconcile?cents(g.amount)*(g.verso==='fineco'?1:-1):0;
     const base=raw+adjustment;
-    const later=d=>date(d)>snap.data&&date(d)<=q.oggi;
-    const incoming=sum(alive(data.incomeItems).filter(v=>v.status==='arrivata'&&later(v.receivedDate)),
+    const later=(d,t)=>date(d)<=q.oggi&&(date(d)>snap.data||
+      (snap.kind==='saldi'&&date(d)===snap.data&&t>snap._modTs));
+    const incoming=sum(alive(data.incomeItems).filter(v=>v.status==='arrivata'&&later(v.receivedDate,v.recordedTs||v._modTs)),
       v=>cents(BudgetCalcoli.nettoEntrata(v,data.settings).lordo));
-    const outgoing=sum(expenses.filter(m=>later(m.date)),m=>cents(m.amount));
+    const outgoing=sum(expenses.filter(m=>later(m.date,m._modTs)),m=>cents(m.amount));
     const value=base+incoming-outgoing;
     const laterEntries=sum(items.filter(m=>date(m.date)>q.oggi),m=>cents(m.amount));
     const due=sum(q.scadenze.filter(s=>s.date&&s.date.slice(0,7)<=q.mese),s=>
@@ -952,7 +995,128 @@ function forecast(m,exact=false){
   const label=exact||amount<100?eur(amount):shortEuro(Math.round(amount/100)*100);
   return (m.margin>0?'+':'−')+label;
 }
+const FAMILY_NAMES={saldi:'Saldi',anticipo:'Anticipo',rientro:'Reintegro',risparmio:'Nuovo risparmio',prelievo:'Risparmio utilizzato'};
+function familyRows(){
+  return activeOnly(lsRead('familyLedger',[])).sort((a,b)=>b.date.localeCompare(a.date)||b._modTs-a._modTs);
+}
+function ripartizioneCasa(data,mese){
+  const rep={cibo:0,casa:0,altro:0};
+  for(const x of activeOnly(data.movements)){
+    if(x.prevista||x.category!=='spesa-casa'||BudgetCalcoli.itemDay(x.date).slice(0,7)!==mese)continue;
+    rep[BudgetCalcoli.reparto(x)]+=Math.round(100*x.amount);
+  }
+  return '<div class="house-split">'+famLine('Alimentari',eur(rep.cibo))+famLine('Prodotti per la casa',eur(rep.casa))+
+    (rep.altro?famLine('Da distinguere',eur(rep.altro)):'')+'<small>Stima per negozio · limite condiviso</small></div>';
+}
+function famLine(label,value){
+  return '<div class="mr-line"><span>'+escapeHtml(label)+'</span><b>'+escapeHtml(value)+'</b></div>';
+}
+function drawFamily(q,m){
+  const d=datiCalcolo(), f=BudgetCalcoli.pianoFamiglia(d,q.oggi), rows=familyRows();
+  const host=$('family-view');
+  const opened=[...host.querySelectorAll('details[open]')].map(e=>e.dataset.k);
+  const recent=rows.find(x=>x.kind==='saldi'&&x.date<=q.oggi);
+  const today=recent?.date===q.oggi?recent:null;
+  const cf=q.cassaforte, a=m.assets;
+  const bank=cf?.saldoTinaba;
+  const stamp=[cf?.dataSaldo,...activeOnly(d.cassaforte?.giroconti||[]).map(g=>g.date)].filter(Boolean).sort().at(-1);
+  const available=today&&a?(a.value/100-today.azioni):null;
+  const cred=BudgetCalcoli.crediti(d,q.oggi).filter(c=>!c.aParte).reduce((sum,c)=>sum+c.netto,0);
+  const total=a?a.value/100:null;
+  const parts=recent?famLine('Fineco',euro(recent.fineco))+famLine('Contanti',euro(recent.contanti))+famLine('Busta personale',euro(recent.busta))+famLine('Tinaba',euro(recent.tinaba))+famLine('Investimenti',euro(recent.azioni)):'';
+  const base='I giroconti non cambiano il patrimonio. I crediti sono esclusi dal totale di oggi.';
+  const sum=total==null?'Da aggiornare':euro(total);
+  const history=activeOnly(d.cassaforte?.giroconti||[]).slice(-5).reverse().map(g=>famLine(fmtGiorno(g.date)+' → '+(g.verso==='fineco'?'Fineco':'Tinaba'),euro(g.amount))).join('');
+  const wealth='<section class="family-panel"><h2>Patrimonio di famiglia</h2>'+
+    famLine(today?'Patrimonio aggiornato':'Totale stimato · da verificare',sum)+
+    famLine('Liquidità stimata oggi',today?euro(available):'Da aggiornare')+
+    famLine('Tinaba'+(stamp?' · '+fmtGiorno(stamp):''),bank==null?'—':euro(bank))+
+    '<p class="fam-note">'+(today?'Liquidità lorda, inclusi contanti e Tinaba. Investimenti esclusi.':'Aggiorna i saldi per verificare la liquidità. La stima parte dagli ultimi saldi e dai movimenti successivi.')+'</p>'+
+    dettaglio('fam-money','Saldi e crediti', (recent?'<b>Ultima rilevazione · '+fmtGiorno(recent.date)+'</b>'+parts:'')+
+      famLine('Crediti netti stimati',euro(cred))+(total==null?'':famLine('Totale ipotetico con crediti',euro(total+cred)))+'<p class="fam-note">'+base+' Il totale ipotetico precede i pagamenti futuri.</p>')+
+    '<button class="family-link" data-action="saldi">Aggiorna saldi</button></section>';
+  const saving='<section class="family-panel"><h2>Risparmio '+f.anno+'</h2>'+
+    famLine('Obiettivo annuale','2.400 €')+
+    (f.n?famLine('Obiettivo a '+nomeMese(q.mese),eur(f.target))+famLine('Risparmio netto registrato',eur(f.saved))+
+      '<div class="track"><i style="width:'+pctBar(f.saved,240000)+'%"></i></div>'+
+      famLine('Recupero dai mesi precedenti',eur(f.recupero))+famLine('Ancora da accantonare',eur(f.mancano)):
+      '<p class="fam-note">Da gennaio 2027 · 200 € al mese. Le differenze si recuperano nei mesi successivi.</p>')+
+    famLine('Anticipi da reintegrare',rows.some(x=>x.kind==='anticipo')?eur(f.anticipo):'Da verificare')+
+    dettaglio('fam-transfer','Giroconti e anticipi',history+'<p class="fam-note">Classifica solo la parte anticipata da Tinaba per incassi in ritardo. Il reintegro riduce il debito verso Tinaba e non aumenta il nuovo risparmio.</p>')+
+    '<button class="family-link" data-action="anticipo">Registra anticipo o risparmio</button></section>';
+  host.innerHTML=wealth+saving;
+  host.querySelectorAll('details').forEach(e=>e.open=opened.includes(e.dataset.k));
+  $('family-log').innerHTML=rows.length?'<h3>Registrazioni personali</h3>'+rows.map(x=>'<div class="family-record">'+
+    famLine(fmtGiorno(x.date)+' · '+(FAMILY_NAMES[x.kind]||''),x.kind==='saldi'?euro(totalePatrimonio(x)):euro(x.amount))+
+    '<button type="button" class="family-link" data-undo="'+escapeHtml(x.id)+'">Annulla</button></div>').join(''):'';
+}
+function bindFamily(){
+  const form=$('family-form'),kind=$('family-kind'),error=$('family-error');
+  function pick(){
+    const snap=kind.value==='saldi';
+    for(const [key,hide] of [['family-balances',!snap],['family-entry',snap]]){
+      $(key).hidden=hide;
+      $(key).querySelectorAll('input').forEach(i=>i.disabled=hide);
+    }
+    const day=form.elements.namedItem('day');
+    day.max=todayISO();day.value=day.value||day.max;
+    $('family-hint').textContent=snap?'Inserisci tutti i saldi dello stesso momento, dopo gli eventuali bonifici. Usa 0 per una voce vuota. La rilevazione non modifica il conto bancario.':'Registra una sola volta una somma già trasferita. Non effettua bonifici e non aggiunge una spesa.';
+    error.textContent='';
+  }
+  kind.onchange=pick;pick();
+  $('family-view').onclick=e=>{
+    const action=e.target.closest('[data-action]')?.dataset.action;
+    if(!action)return;
+    $('family-tools').open=true;kind.value=action;pick();
+    $('family-tools').scrollIntoView({block:'center'});kind.focus({preventScroll:true});
+  };
+  function commit(list){
+    const events=activeOnly(list).sort((a,b)=>a.date.localeCompare(b.date)||a._modTs-b._modTs);
+    let bal=0;
+    for(const x of events){
+      if(x.kind==='anticipo')bal+=Math.round(x.amount*100);
+      if(x.kind==='rientro')bal-=Math.round(x.amount*100);
+      if(bal<0){error.textContent='Il reintegro supera gli anticipi registrati a quella data.';return}
+    }
+    if(!saveList('familyLedger',list)){error.textContent='Salvataggio non riuscito.';return}
+    form.reset();pick();renderHome();
+    showToast('Registro aggiornato');
+  }
+  form.onsubmit=e=>{
+    e.preventDefault();
+    const x={id:uuid(),kind:kind.value,date:todayISO(),_modTs:Math.max(Date.now(),...familyRows().map(r=>(r._modTs||0)+1))};
+    for(const [key,v] of new FormData(form)){
+      if(key==='day')x.date=v;else x[key]=round2(Number(v));
+    }
+    if(!x.date||x.date>todayISO()){error.textContent='Verifica la data del movimento.';return}
+    commit([...lsRead('familyLedger',[]),x]);
+  };
+  $('family-log').onclick=e=>{
+    const id=e.target.closest('[data-undo]')?.dataset.undo;
+    if(id&&confirm('Annullare questa registrazione dal registro familiare?'))commit(lsRead('familyLedger',[]).map(x=>x.id===id?{...x,_deleted:true}:x));
+  };
+}
+
+function drawMonthResult(q){
+  const data=datiCalcolo();
+  const b=BudgetCalcoli.bilancioPrevisto(data,new Date());
+  const host=$('month-result'), opened=host.querySelector('details:not(.mr-real)')?.open;
+  const row=(name,a)=>'<div class="mr-line"><span>'+escapeHtml(name)+'</span><b>'+(a<0?'−':'')+eur(Math.abs(a))+'</b></div>';
+  host.innerHTML='<div class="mr-spent"><b>Speso a '+nomeMese(q.mese)+'</b><strong>'+eur(b.registrato)+'</strong></div><div class="mr-total '+(b.saldo<0?'mr-minus':'')+'"><b>Saldo previsto a fine '+nomeMese(q.mese)+'</b><strong>'+
+    (b.saldo<0?'−':b.saldo>0?'+':'')+eur(Math.abs(b.saldo))+'</strong><span>Se paghi gli impegni aperti e non aggiungi altre spese</span></div>'+
+    row('Entrate nette previste',b.entrate)+row('Spese già registrate',-b.registrato)+
+    (b.futuro?row('Movimenti futuri',-b.futuro):'')+
+    (b.escluso?row('INPS e imposte già detratti dal netto',b.escluso):'')+
+    (b.fisse?'<details '+(opened?'open':'')+'><summary>'+row('Fisse da verificare ('+b.aperte.length+')',-b.fisse)+'</summary>'+b.aperte.map(f=>row(f.name,-Math.round(f.amount*100))).join('')+'</details>':'')+
+    b.voci.map(v=>row(v.nome,-v.a)).join('')+
+    '<details class="mr-real" '+(host.querySelector('.mr-real')?.open?'open':'')+'><summary>'+row('Incassato finora',b.incassi)+'</summary>'+
+    activeOnly(data.incomeItems).filter(x=>x.status==='arrivata'&&BudgetCalcoli.itemDay(x.receivedDate).startsWith(q.mese)&&BudgetCalcoli.itemDay(x.receivedDate)<=q.oggi)
+      .map(x=>row(x.name,Math.round(100*BudgetCalcoli.nettoEntrata(x,data.settings).lordo))).join('')+
+    row('Incassi meno spese',b.incassi-b.registrato)+'</details>'+
+    b.senzaData.map(v=>'<div class="mr-late">Escluso dalla stima · '+escapeHtml(v.nome)+' · '+eur(v.a)+' · data da verificare</div>').join('');
+}
 function drawDashboard(q){
+  drawMonthResult(q);
   const fields=[...document.querySelectorAll('#scenario input')];
   const invalid=fields.some(f=>!f.validity.valid);
   const amounts=fields.map(f=>invalid?0:Number(f.value));
@@ -969,7 +1133,8 @@ function drawDashboard(q){
 
   const daily=days>0?Math.round(m.left/days):null;
   const until='Fino al '+m.n+' '+nomeMese(q.mese);
-  const title=deficit?'Budget superato di':sim?'Potremmo ancora spendere':'Possiamo ancora spendere';
+  const title=deficit?'Budget ordinario superato di':'Residuo ordinario';
+  if(sim)$('ordinary').open=true;
   const status=deficit?'Fuori budget':!m.left?'Budget esaurito':
     over.length?'Oltre il limite · '+over.map(c=>c.name).join(', '):m.cats.some(c=>!c.left)?'Una categoria esaurita':'Entro il budget';
   $('wallet').classList.toggle('danger',deficit||over.length>0);
@@ -981,27 +1146,45 @@ function drawDashboard(q){
     (sim&&days?'<p>Se oggi non spendiamo altro</p>':'')+budgetRing(m)+
     '<button type="button" class="forecast-link'+(m.margin<0?' warn':m.margin>0?' positive':'')+'" aria-controls="outlook"><span>Stima a fine mese</span><b>'+forecast(m)+' ›</b></button>';
   $('wallet').querySelector('.forecast-link').onclick=()=>{
+    $('trend-detail').open=true;
     $('outlook').focus({preventScroll:true});
     $('outlook').scrollIntoView({block:'start'});
   };
   $('plan-button').textContent=sim?'Modifica simulazione':'Simula una spesa';
   $('plan-clear').hidden=!sim;
   $('plan-total').textContent=sim?'Totale ipotizzato · '+eur(m.planned):'Nessuna spesa simulata';
-  const names=['Spesa e casa','Benzina','Spese libere'];
-  $('caps').innerHTML='<div class="dash-row"><h2>Quanto resta per categoria</h2>'+(sim?'<span>Con la simulazione</span>':'')+'</div>'+
+  const names=['Spesa e casa','Benzina','Sfizi'];
+  const wasOpen=$('caps').querySelector('[data-k="extras-month"]')?.open;
+  const data=datiCalcolo(), family=BudgetCalcoli.pianoFamiglia(data,q.oggi);
+  $('caps').innerHTML='<div class="dash-row"><h2>Budget utilizzato</h2>'+(sim?'<span>Con la simulazione</span>':'')+'</div>'+
     m.cats.map((c,i)=>{
       const ratio=pctBar(c.left,c.limit);
       const tone=c.left<0?'excess':!c.left?'empty':ratio<=20?'low':ratio<=40?'watch':'';
       const tag=c.left<0?'':!c.left?'Esaurito · ':tone==='low'?'Quasi finito · ':'';
-      return '<div class="meter '+tone+'"><div class="dash-row"><b>'+names[i]+'</b><span class="'+(c.left<0?'st-over':'')+'"><strong>'+tag+(c.left<0?conSegno(c.left/100):eur(c.left))+'</strong> su '+shortEuro(c.limit)+'</span></div>'+
-        '<div class="track" aria-hidden="true"><i style="width:'+ratio+'%"></i></div>'+
+      const used=c.used+c.plan,pct=c.limit>0?100*used/c.limit:0;
+      const color=c.left<0?'#bc3627':pct>=65?'#e98426':'#e5b533';
+      return '<div class="meter '+tone+'"><div class="dash-row"><b>'+names[i]+'</b><b>'+(c.limit>0?pct.toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'—')+'</b></div>'+
+        '<div class="track" aria-hidden="true"><i style="background:'+color+';width:'+Math.min(100,Math.max(0,pct))+'%"></i></div>'+
+        '<div class="dash-row"><small>'+eur(used)+' di '+shortEuro(c.limit)+'</small><strong style="color:'+(c.left<0?'#ac271d':'#086436')+'">'+(c.left<0?eur(-c.left)+' oltre':'Restano '+eur(c.left))+'</strong></div>'+
+        (i===0?ripartizioneCasa(data,q.mese):'')+
         (c.plan?'<small>'+shortEuro(c.used)+' spesi + '+shortEuro(c.plan)+' in prova</small>':'')+(i===2?'<small class="free-hint'+(freeToday<0?' exceeded':'')+'">'+individual+'</small>':'')+'</div>';
     }).join('')+
-    (m.cats.reduce((s,c)=>s+c.left,0)>m.left?'<p class="notice">La somma delle categorie supera il budget totale. Vale il limite in alto.</p>':'');
-  const a=m.assets,cf=q.cassaforte;
-  const fund=cf&&cf.risparmio>0?Math.floor(pctBar(cf.saldo,cf.risparmio)):null;
-  $('glance').innerHTML='<button data-jump="wealth"><span>Patrimonio stimato</span><strong>'+(a?eur(a.value):'—')+'</strong><small>Oggi · senza crediti ›</small></button>'+
-    '<button data-jump="cassa"><span>Cassaforte</span><strong>'+(fund!==null?'Fondo al '+fund+'%':cf?euro(cf.saldo):'—')+'</strong><small>'+(fund!==null&&fund<100?'Mancano '+euro(round2(cf.risparmio-cf.saldo)):fund===100?'Fondo coperto':'Vedi dettagli')+' ›</small></button>';
+    (m.cats.reduce((s,c)=>s+c.left,0)>m.left?'<p class="notice">Verifica anche il residuo del budget ordinario.</p>':'');
+  const fixedLimit=m.budget-m.cats.reduce((n,c)=>n+c.limit,0);
+  const fixedSpent=m.spent-m.cats.reduce((n,c)=>n+c.used,0);
+  const fixedPct=fixedLimit>0?100*fixedSpent/fixedLimit:0;
+  const breakdown=BudgetCalcoli.diagnosi(datiCalcolo(),q.mese,new Date());
+  $('caps').insertAdjacentHTML('beforeend',
+    '<div class="meter"><div class="dash-row"><b>Fisse e lavoro</b><b>'+(fixedLimit>0?fixedPct.toLocaleString('it-IT',{maximumFractionDigits:1})+'%':'—')+'</b></div>'+
+    '<div class="track"><i style="width:'+Math.min(100,Math.max(0,fixedPct))+'%;background:'+(fixedPct>100?'#bc3627':fixedPct>=65?'#e98426':'#e5b533')+'"></i></div>'+
+    '<div class="dash-row"><small>'+eur(fixedSpent)+' di '+shortEuro(fixedLimit)+' con margine</small></div></div>'+
+    (family.n?'<div class="family-plan">'+famLine('Occasionali · limite 330 €',eur(family.occasionali))+famLine('Fondo auto · quota mensile','100 €')+
+      famLine('Fondo teorico dopo le scadenze',eur(family.quotaAuto-family.auto))+'<small>Quote da gennaio 2027 meno i pagamenti auto collegati alle scadenze. Le quote non sono spese.</small></div>':'')+
+    '<div class="ordinary-net">'+famLine(sim?'Residuo ordinario in prova':'Residuo ordinario dopo le fisse',eur(m.left))+'</div>'+
+    '<details '+(wasOpen?'open':'')+' data-k="extras-month"><summary>Altre spese già incluse · '+euro(breakdown.cassaforte)+'</summary>'+
+    breakdown.categorie.filter(c=>c.group==='cassaforte'&&c.speso).map(c=>'<div class="mr-line"><span>'+escapeHtml(c.name)+'</span><b>'+euro(c.speso)+'</b></div>').join('')+'</details>');
+  drawFamily(q,m);
+  $('glance').innerHTML='<button data-jump="wealth">Come si stima il patrimonio ›</button><button data-jump="cassa">Scadenze e riserve ›</button>';
   $('trial-free').textContent=free.plan?'Prova · '+eur(free.plan)+' di spese libere. La quota effettiva è indicata nel calcolo.':'';
   document.querySelector('.math summary').textContent='Spese libere oggi';
   const opens=[...document.querySelectorAll('#overview details[open][data-k]')].map(el=>el.dataset.k);
@@ -1205,27 +1388,27 @@ function htmlScadenzeVicine(tutte){
 
 function htmlCassaforteBreve(c) {
   if (!c) return riquadro('Cassaforte', htmlCassaforte(c));
-  const fuori = round2(c.saldo - c.risparmio);
+  const fuori = round2(c.saldoTinaba - c.risparmio);
   const impegni = Math.max(c.riservaImposta - c.riservaFinanziata, 0) + c.scadenzeDestinate;
   const mancaImpegni = round2(Math.max(impegni - Math.max(fuori, 0), 0));
-  const pct=c.risparmio>0?Math.max(0,Math.min(100,Math.floor(c.saldo/c.risparmio*100))):100;
+  const pct=c.risparmio>0?Math.max(0,Math.min(100,Math.floor(c.saldoTinaba/c.risparmio*100))):100;
   const summary='<p class="giudizio '+(fuori<0?'st-giallo':'st-ok')+'">'+(fuori<0?'Fondo emergenze al '+pct+'%':'Fondo emergenze coperto')+'</p>'+
     '<p class="brief">'+(fuori<0?'Mancano <strong>'+euro(-fuori)+'</strong> al fondo. ':'')+
     (mancaImpegni>0?'Da coprire per imposta e scadenze <strong>'+euro(mancaImpegni)+'</strong>.':'Imposta e scadenze coperte.')+'</p>';
-  const plan=righe([saldoRiga('Saldo dopo gli impegni',c.libero)])+
+  const plan=righe([saldoRiga('Saldo dopo gli impegni',round2(c.saldoTinaba-c.destinato))])+
     '<p class="brief">Il piano comprende fondo, imposta e scadenze con date diverse. Le entrate attese sono escluse fino all’incasso.</p>'+
     '<a class="btn-link" href="#due">Controlla le scadenze</a><button type="button" class="btn-link" data-vai="diagnosi-screen" data-income>Vedi le entrate attese</button>';
 
   const medie = (lsRead('settings', {}).medie) || {};
   const righeMedie = Object.keys(medie).map(id => rigaSoldi(((getCategory(id) || {}).name || id) + ' (media)', fmtEUR(medie[id]) + ' € al mese'));
-  const corpoMedie = righeMedie.length ? '<h3 class="dettaglio-titolo">Spese medie pagate dalla cassaforte</h3>' + righe(righeMedie) +
+  const corpoMedie = righeMedie.length ? '<h3 class="dettaglio-titolo">Medie indicative delle spese occasionali</h3>' + righe(righeMedie) +
     '<p class="money-hint">Servono solo per orientarsi: si pagano quando capitano.</p>' : '';
   return riquadro('Cassaforte',summary+dettaglio('cassa','Piano dei prossimi 12 mesi',plan+
     dettaglio('tinaba','Dal conto alla cassaforte',htmlCassaforte(c))+corpoMedie));
 }
 function htmlSoldiBreve(){
   const p=calcolaPatrimonio(),cr=htmlCrediti(true);
-  return (p?riquadro('Patrimonio al '+fmtGiorno(p.f.data),righe([rigaSoldi('Senza crediti',euro(p.tot))])+
+  return (p?riquadro('Storico dei saldi', '<p class="brief">Ultima fotografia · '+fmtGiorno(p.f.data)+'</p>'+
     (p.diff===null?'':saldoRiga('Rispetto a '+p.mesi.at(-2).etichetta,p.diff))+
     dettaglio('soldi','Saldi e andamento',rigaSoldi('Liquidità a quella data',euro(p.liquidita))+htmlPatrimonio(true))):'')+
     (cr?riquadro('Crediti',dettaglio('crediti','Chi ti deve soldi',cr)):'');
@@ -1256,9 +1439,9 @@ function renderComeFunziona() {
   const testoCassaforte = '<p class="money-hint">La cassaforte tiene da parte il ' + pct +
     '% dell’importo lordo di ogni fattura per l’imposta, i soldi delle scadenze dei prossimi 12 mesi' +
     (risparmio.base || risparmio.mensile ? ' e il fondo emergenze, che non si tocca: ' + fmtEUR(risparmio.base || 0) + ' € più ' + fmtEUR(risparmio.mensile || 0) + ' € al mese' + (risparmio.dal ? ' da ' + monthLabel(dateFromISO(risparmio.dal + '-01')) : '') : '') +
-    '. Salute, auto, veterinario e regali si pagano dalla cassaforte quando capitano: le medie le trovi in Oggi, nel dettaglio della Cassaforte.</p>';
+    '. Regali, salute e altri acquisti incidono sul bilancio anche se pagati da un altro conto. Fineco è il conto operativo. Tinaba è la riserva per emergenze e grandi acquisti.</p>';
 
-  box.innerHTML=riquadro('Il primo del mese','<p class="brief">Invia in chat il saldo Fineco e i contanti, esclusa la busta personale. Per aggiornare il patrimonio aggiungi il valore delle azioni e della busta.</p><p class="brief">Claude calcola un solo bonifico tra Fineco e Tinaba per riportare il portafoglio a '+euro(q.portafoglio.mensile)+' e finanziare le scadenze e l’imposta del mese.</p>')+
+  box.innerHTML=riquadro('Il piano da gennaio 2027','<p class="brief">2.000 € netti di riferimento. Spesa e casa 600 €, sfizi 300 €, benzina 120 €, fisse e margine 350 €, auto 100 €, occasionali 330 €, risparmio 200 €. L’avanzo diventa risparmio registrato quando lo metti da parte. Gli anticipi si reintegrano separatamente.</p>')+riquadro('Il primo del mese','<p class="brief">Invia in chat il saldo Fineco e i contanti, esclusa la busta personale. Per aggiornare il patrimonio aggiungi il valore delle azioni e della busta.</p><p class="brief">Claude calcola un solo bonifico tra Fineco e Tinaba per riportare il portafoglio a '+euro(q.portafoglio.mensile)+' e finanziare le scadenze e l’imposta del mese.</p>')+
     riquadro('Come funziona',dettaglio('port','Portafoglio',testoPortafoglio)+
     dettaglio('fix','Fisse','Un pagamento resta previsto fino alla registrazione. Se lo salti vale solo per quel mese.')+
     dettaglio('safe','Cassaforte',testoCassaforte)+dettaglio('cr','Crediti','Le entrate attese entrano nei saldi solo quando le incassi.'))+
@@ -1279,18 +1462,12 @@ function renderDiagnosi() {
     rigaSoldi('Dal portafoglio',euro(d.portafoglio.speso)),
     rigaSoldi('di cui variabili',euro(d.variabili),'indent'),
     rigaSoldi('di cui fisse',euro(d.fisse),'indent'),
-    rigaSoldi('Dalla cassaforte',euro(d.cassaforte))
+    rigaSoldi('Altre spese incluse',euro(d.cassaforte))
   ];
 
-  let cassa='';
-  if(d.cassa){
-    const k=d.cassa,f=k.fineMese;
-    const r=[rigaSoldi('Entrate regolari',euro(k.entrate))]
-      .concat(k.voci.map(v=>rigaSoldi(v.name,euro(v.amount),'indent')))
-      .concat([rigaSoldi('Speso in tutto','−'+euro(k.speso)),saldoRiga(f?'Cassa oggi':'Cassa del mese',k.saldo)]);
-    if(f) r.push(rigaSoldi('Fisse ancora da pagare','−'+euro(f.fisseDaUscire)),rigaSoldi('Budget rimasto: spesa e casa, spese libere, benzina','−'+euro(f.budgetRestante)),saldoRiga('A fine mese, se paghi le fisse e usi tutto il budget rimasto',f.saldo));
-    cassa=riquadro('Cassa netta',righe(r)+'<p class="money-hint">Entrate di un mese normale, già nette di INPS e imposta; le royalties sono la media mensile, anche se arrivano ogni 3-4 mesi. Le spese sono tutte, fisse e cassaforte comprese'+(k.esclusi?', tranne '+euro(k.esclusi)+' di INPS e imposta, già tolti dalle entrate':'')+'.</p>');
-  }
+  const k=d.cassa;
+  const cassa=k?riquadro('Bilancio del mese',righe([rigaSoldi('Entrate nette di riferimento',euro(2000)),rigaSoldi('Spese a carico del netto',euro(k.speso)),saldoRiga('Margine prima degli impegni aperti',round2(2000-k.speso))])+
+    '<p class="money-hint">Il riferimento è una stima prudente della media mensile di '+euro(k.entrate)+'. '+(k.esclusi?'Esclusi '+euro(k.esclusi)+' di contributi e imposte già detratti.':'')+'</p>'):'';
   const categorie=d.categorie.filter(x=>x.budget>0).map(x=>
     saldoRiga(x.name,round2(x.budget-x.speso))+
     '<p class="limit-note">'+euro(x.speso)+' spesi su '+euro(x.budget)+'</p>');
@@ -1309,7 +1486,7 @@ function renderDiagnosi() {
   const now=d.mese===monthKey(new Date());
   const expected=now?[...due.inRitardo,...due.inArrivo]:d.entrateAttese;
   c.innerHTML=(before?riquadro('Prima dell’avvio','Il budget parte da '+nomeMese(avvio,true)+'.'):
-    riquadro('Speso in tutto · '+euro(d.totale),righe(totali)+avviso)+cassa+(breakdown?riquadro('Quota del totale speso',breakdown+(categorie.length?dettaglio('limiti','Quanto resta per categoria',righe(categorie)):'')):sezione('Quanto resta per categoria',categorie)))+
+    riquadro('Speso in tutto · '+euro(d.totale),righe(totali)+ripartizioneCasa(datiCalcolo(),d.mese)+avviso)+cassa+(breakdown?riquadro('Quota del totale speso',breakdown+(categorie.length?dettaglio('limiti','Quanto resta per categoria',righe(categorie)):'')):sezione('Quanto resta per categoria',categorie)))+
     sezione('Entrate incassate',d.entrateArrivate.map(v=>rigaSoldi(fmtGiorno(v.day)+' · '+v.name,euro(v.lordo))))+
     '<div id="expected">'+riquadro((now?'Tutte le entrate attese':'Entrate attese del mese')+' · escluse dai saldi',expected.length?righe(expected.map(v=>{
       const date=v.expectedDate||v.day,late=date && date<todayISO();
@@ -1901,6 +2078,7 @@ function showUpdateBanner() {
 
 function boot() {
   populateCategoryDropdowns();
+  bindFamily();
   bindPlan();
   bindAdd();
   bindSplit();
